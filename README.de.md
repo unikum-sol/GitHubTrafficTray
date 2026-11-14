@@ -16,11 +16,15 @@ GitHub → Settings → Developer settings → Personal access tokens → Fine-g
 - **Repository permissions → Administration:** *Read-only* (Metadata: Read-only wird automatisch gesetzt)
 - Falls `unikum-sol` eine Organisation ist, muss sie Fine-grained Tokens zulassen bzw. den Token genehmigen.
 
-Der Token wird bei jedem Start abgefragt und nur im Arbeitsspeicher gehalten.
+Beim ersten Start wird der Token abgefragt. Mit dem Häkchen **„Token merken“** (standardmäßig an) wird er
+mit Windows DPAPI verschlüsselt gespeichert. Nur Ihr Windows-Benutzerkonto auf diesem PC kann ihn entschlüsseln.
+Bei weiteren Starts (z. B. per Autostart) wird der gespeicherte Token geprüft und ohne Rückfrage verwendet.
+Ist er ungültig (401) oder kann er nicht geprüft werden (z. B. kein Netzwerk), erscheint der Token-Dialog mit dem gespeicherten Token vorausgefüllt.
+Ohne Häkchen wird der Token nur im Arbeitsspeicher gehalten und ein bereits gespeicherter Token gelöscht.
 
 ## Bedienung
 - **Linksklick** auf das Tray-Symbol: Übersicht öffnen
-- **Rechtsklick**: detaillierter Status, Fehlerliste, „Jetzt abrufen“, „Beenden“
+- **Rechtsklick**: detaillierter Status, Fehlerliste, „Jetzt abrufen“, „Gespeicherten Token löschen“, „Beenden“
 - **X** im Fenster: Fenster wird nur ausgeblendet, das Programm läuft im Tray weiter
 - **Täglicher Abruf um:** 01:00 bis 23:00 Uhr wählbar (Standard 08:00 Uhr)
 - **Alles außer den letzten 30 Tagen löschen:** entfernt ältere Tageswerte und Referrer-/Pfad-Stände (mit Rückfrage)
@@ -39,3 +43,4 @@ Der Token wird bei jedem Start abgefragt und nur im Arbeitsspeicher gehalten.
 `%LOCALAPPDATA%\GitHubTrafficTray\`
 - `traffic-data.json` – alle gesammelten Daten
 - `settings.json` – Abrufzeit, letzter Abruf
+- `token.bin` – gespeicherter Token (DPAPI-verschlüsselt), nur wenn „Token merken“ gewählt wurde

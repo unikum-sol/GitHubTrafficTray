@@ -323,7 +323,32 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(fetch);
 
         _menu.Items.Add(new ToolStripSeparator());
+        _menu.Items.Add(new ToolStripMenuItem("Gespeicherten Token löschen", null, (_, _) => DeleteSavedToken())
+        {
+            Enabled = TokenStore.Exists
+        });
         _menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
+    }
+
+    private void DeleteSavedToken()
+    {
+        if (_exiting) return;
+        var answer = MessageBox.Show(
+            "Den gespeicherten Token wirklich löschen?\n\n" +
+            "Das Programm läuft mit dem Token im Arbeitsspeicher weiter. Beim nächsten Start wird der Token erneut abgefragt.",
+            AppConfig.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) return;
+        try
+        {
+            TokenStore.Delete();
+            MessageBox.Show("Der gespeicherte Token wurde gelöscht.", AppConfig.AppName,
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"Der gespeicherte Token konnte nicht gelöscht werden:\n\n{ex.Message}\n\nDatei: {AppConfig.TokenFile}",
+                AppConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
     }
 
     private void ShowMain()

@@ -16,6 +16,7 @@ internal static class AppConfig
 
     public static string DataFile => Path.Combine(DataDirectory, "traffic-data.json");
     public static string SettingsFile => Path.Combine(DataDirectory, "settings.json");
+    public static string TokenFile => Path.Combine(DataDirectory, "token.bin");
 
     public static string DateKey(DateTime date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 

@@ -3,11 +3,15 @@ using System.Net;
 
 namespace GitHubTrafficTray;
 
-/// <summary>Abfrage des Fine-grained Tokens beim Start. Der Token wird nicht gespeichert.</summary>
+/// <summary>
+/// Abfrage des Fine-grained Tokens beim Start. Mit „Token merken“ wird er per DPAPI verschlüsselt
+/// gespeichert (siehe <see cref="TokenStore"/>), sonst nur im Arbeitsspeicher gehalten.
+/// </summary>
 internal sealed class TokenForm : Form
 {
     private readonly TextBox _txtToken;
     private readonly CheckBox _chkShow;
+    private readonly CheckBox _chkRemember;
     private readonly Button _btnOk;
     private readonly Button _btnCancel;
     private readonly Label _lblError;
@@ -17,7 +21,7 @@ internal sealed class TokenForm : Form
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string? UserLogin { get; private set; }
 
-    public TokenForm()
+    public TokenForm(string? initialToken = null, string? initialError = null)
     {
         Text = $"{AppConfig.AppName} – Token eingeben";
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -28,46 +32,58 @@ internal sealed class TokenForm : Form
         ShowInTaskbar = true;
         Font = new Font("Segoe UI", 9f);
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(560, 230);
+        ClientSize = new Size(560, 276);
 
         var info = new Label
         {
             Text = $"Fine-grained Personal Access Token für „{AppConfig.Owner}“ eingeben.\n" +
                    "Benötigte Repository-Berechtigung: Administration → Read-only.\n" +
-                   "Der Token wird nur im Arbeitsspeicher gehalten und nicht gespeichert.",
+                   "Mit „Token merken“ wird er verschlüsselt (Windows DPAPI) nur für Ihr Windows-Konto\n" +
+                   "gespeichert. Ohne Häkchen wird er nur im Arbeitsspeicher gehalten.",
             Location = new Point(16, 14),
-            Size = new Size(528, 60)
+            Size = new Size(528, 76)
         };
 
         _txtToken = new TextBox
         {
-            Location = new Point(16, 82),
+            Location = new Point(16, 98),
             Width = 528,
-            UseSystemPasswordChar = true
+            UseSystemPasswordChar = true,
+            Text = initialToken ?? ""
         };
 
         _chkShow = new CheckBox
         {
             Text = "Token anzeigen",
-            Location = new Point(16, 114),
+            Location = new Point(16, 130),
             AutoSize = true
         };
         _chkShow.CheckedChanged += (_, _) => _txtToken.UseSystemPasswordChar = !_chkShow.Checked;
 
+        _chkRemember = new CheckBox
+        {
+            Text = "Token merken (beim nächsten Start nicht erneut fragen)",
+            Location = new Point(16, 154),
+            AutoSize = true,
+            Checked = true
+        };
+
         _lblError = new Label
         {
-            Location = new Point(16, 142),
-            Size = new Size(528, 36),
+            Location = new Point(16, 182),
+            Size = new Size(528, 48),
             ForeColor = Color.Firebrick
         };
 
-        _btnOk = new Button { Text = "Starten", Location = new Point(352, 186), Size = new Size(92, 30) };
-        _btnCancel = new Button { Text = "Abbrechen", Location = new Point(452, 186), Size = new Size(92, 30), DialogResult = DialogResult.Cancel };
+        _btnOk = new Button { Text = "Starten", Location = new Point(352, 234), Size = new Size(92, 30) };
+        _btnCancel = new Button { Text = "Abbrechen", Location = new Point(452, 234), Size = new Size(92, 30), DialogResult = DialogResult.Cancel };
         _btnOk.Click += async (_, _) => await ValidateAsync();
 
-        Controls.AddRange(new Control[] { info, _txtToken, _chkShow, _lblError, _btnOk, _btnCancel });
+        Controls.AddRange(new Control[] { info, _txtToken, _chkShow, _chkRemember, _lblError, _btnOk, _btnCancel });
         AcceptButton = _btnOk;
         CancelButton = _btnCancel;
+
+        if (initialError is not null) ShowError(initialError);
     }
 
     private async Task ValidateAsync()
@@ -89,6 +105,7 @@ internal sealed class TokenForm : Form
             var user = await client.GetAuthenticatedUserAsync(CancellationToken.None);
             Client = client;
             UserLogin = user.Login;
+            ApplyRemember(token);
             DialogResult = DialogResult.OK;
             return;
         }
@@ -106,6 +123,7 @@ internal sealed class TokenForm : Form
             {
                 Client = client;
                 UserLogin = null;
+                ApplyRemember(token);
                 DialogResult = DialogResult.OK;
                 return;
             }
@@ -113,6 +131,23 @@ internal sealed class TokenForm : Form
             ShowError("Prüfung fehlgeschlagen: " + TrafficService.Describe(ex));
         }
         SetBusy(false);
+    }
+
+    /// <summary>Speichert den Token oder entfernt einen gespeicherten, je nach Häkchen „Token merken“.</summary>
+    private void ApplyRemember(string token)
+    {
+        try
+        {
+            if (_chkRemember.Checked) TokenStore.Save(token);
+            else TokenStore.Delete();
+        }
+        catch (Exception ex)
+        {
+            string action = _chkRemember.Checked ? "gespeichert" : "gelöscht";
+            MessageBox.Show(this,
+                $"Der Token konnte nicht {action} werden:\n\n{ex.Message}\n\nDas Programm startet trotzdem.",
+                AppConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void ShowError(string text)
@@ -125,6 +160,7 @@ internal sealed class TokenForm : Form
     {
         _btnOk.Enabled = !busy;
         _txtToken.Enabled = !busy;
+        _chkRemember.Enabled = !busy;
         UseWaitCursor = busy;
     }
 }

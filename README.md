@@ -16,11 +16,15 @@ GitHub → Settings → Developer settings → Personal access tokens → Fine-g
 - **Repository permissions → Administration:** *Read-only* (Metadata: Read-only is set automatically)
 - If `unikum-sol` is an organization, it must allow fine-grained tokens or approve the token.
 
-The token is requested on every start and is only kept in memory.
+The token is requested on the first start. With the **"Token merken"** (remember token) checkbox (checked by default) it is
+stored encrypted with Windows DPAPI. Only your Windows user account on this PC can decrypt it.
+On later starts (e.g. via autostart) the stored token is checked and used without asking.
+If it is invalid (401) or cannot be checked (e.g. no network), the token dialog appears with the stored token pre-filled.
+Without the checkbox the token is only kept in memory and a previously stored token is deleted.
 
 ## Usage
 - **Left-click** the tray icon: open the overview
-- **Right-click**: detailed status, error list, "Jetzt abrufen" (fetch now), "Beenden" (exit)
+- **Right-click**: detailed status, error list, "Jetzt abrufen" (fetch now), "Gespeicherten Token löschen" (delete stored token), "Beenden" (exit)
 - **X** in the window: the window is only hidden, the program keeps running in the tray
 - **"Täglicher Abruf um"** (daily fetch at): selectable from 01:00 to 23:00 (default 08:00)
 - **"Alles außer den letzten 30 Tagen löschen"** (delete everything except the last 30 days): removes older daily values and referrer/path snapshots (asks for confirmation first)
@@ -39,3 +43,4 @@ The token is requested on every start and is only kept in memory.
 `%LOCALAPPDATA%\GitHubTrafficTray\`
 - `traffic-data.json` – all collected data
 - `settings.json` – fetch hour, last fetch
+- `token.bin` – stored token (DPAPI-encrypted), only if "Token merken" was checked

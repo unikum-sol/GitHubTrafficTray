@@ -21,10 +21,30 @@ internal static class Program
             MessageBox.Show("Unerwarteter Fehler:\n\n" + e.Exception, AppConfig.AppName,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
 
-        GitHubClient client;
-        string? login;
-        using (var dlg = new TokenForm())
+        GitHubClient? client = null;
+        string? login = null;
+
+        // Gespeicherten Token prüfen. Nur wenn das klappt, wird ohne Dialog gestartet.
+        string? savedToken = TokenStore.Load(out string? startMessage);
+        if (savedToken is not null)
         {
+            var saved = new GitHubClient(savedToken);
+            try
+            {
+                var user = Task.Run(() => saved.GetAuthenticatedUserAsync(CancellationToken.None)).GetAwaiter().GetResult();
+                client = saved;
+                login = user.Login;
+            }
+            catch (Exception ex)
+            {
+                saved.Dispose();
+                startMessage = "Gespeicherter Token: " + TrafficService.Describe(ex);
+            }
+        }
+
+        if (client is null)
+        {
+            using var dlg = new TokenForm(savedToken, startMessage);
             if (dlg.ShowDialog() != DialogResult.OK || dlg.Client is null) return;
             client = dlg.Client;
             login = dlg.UserLogin;
