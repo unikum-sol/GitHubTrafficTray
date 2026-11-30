@@ -10,6 +10,7 @@ internal static class AppConfig
     public const int DefaultFetchHour = 8;
     public const int RetryMinutesAfterError = 30;
     public const int PurgeKeepDays = 30;
+    public const int DefaultWebServerPort = 44000;
 
     public static readonly string DataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GitHubTrafficTray");
@@ -248,6 +249,11 @@ public sealed class AppSettings
     public string? LastScheduledFetchDate { get; set; }
 
     public DateTime? LastSuccessfulFetchUtc { get; set; }
+
+    /// <summary>Webserver im lokalen Netzwerk aktiv (Tray-Menü „Webserver → Aktiv“).</summary>
+    public bool WebServerEnabled { get; set; }
+
+    public int WebServerPort { get; set; } = AppConfig.DefaultWebServerPort;
 }
 
 public sealed class RateLimitInfo

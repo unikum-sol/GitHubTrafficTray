@@ -24,10 +24,22 @@ Without the checkbox the token is only kept in memory and a previously stored to
 
 ## Usage
 - **Left-click** the tray icon: open the overview
-- **Right-click**: detailed status, error list, "Jetzt abrufen" (fetch now), "Gespeicherten Token löschen" (delete stored token), "Beenden" (exit)
+- **Right-click**: detailed status, error list, "Jetzt abrufen" (fetch now), "Webserver" (web server), "Gespeicherten Token löschen" (delete stored token), "Beenden" (exit)
 - **X** in the window: the window is only hidden, the program keeps running in the tray
 - **"Täglicher Abruf um"** (daily fetch at): selectable from 01:00 to 23:00 (default 08:00)
 - **"Alles außer den letzten 30 Tagen löschen"** (delete everything except the last 30 days): removes older daily values and referrer/path snapshots (asks for confirmation first)
+
+## Web server (local network)
+The overview can also be shown in a browser on the local network, e.g. on a smartphone.
+- Turn on: right-click the tray icon → **Webserver → Aktiv** (active; off by default, the setting is saved)
+- Change the port: **Webserver → Port …** (default **44000**)
+- Open: `http://<PC name or IP>:44000/`. The exact address is shown in the right-click menu under "Webserver: läuft – …" (running).
+- When it is turned on for the first time, Windows asks whether the program may be reachable on the network. Allow it for "Private networks" on a home network.
+  This permission applies to the path and file name of the exe. With a new exe (e.g. a different name) Windows asks again.
+- Read-only: fetching, deleting and settings are not possible via the web. There is no password protection:
+  anyone on the local network who knows the address can view the data (including private repositories).
+- JSON API: `GET /api/data` returns `Status` (fetch status) and `Data` (all stored data, same structure as `traffic-data.json`).
+- The page refreshes itself every minute.
 
 ## Behavior
 - Data is fetched once a day at the configured hour. If the PC is not running at that time, the fetch is performed after the program starts.
@@ -42,5 +54,5 @@ Without the checkbox the token is only kept in memory and a previously stored to
 ## Data location
 `%LOCALAPPDATA%\GitHubTrafficTray\`
 - `traffic-data.json` – all collected data
-- `settings.json` – fetch hour, last fetch
+- `settings.json` – fetch hour, last fetch, web server on/off and port
 - `token.bin` – stored token (DPAPI-encrypted), only if "Token merken" was checked

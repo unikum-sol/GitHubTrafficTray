@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 
 namespace GitHubTrafficTray;
 
@@ -12,6 +13,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly Icon _icon;
     private readonly Font _boldFont;
     private readonly MainForm _main;
+    private readonly WebServer _web = new();
+    private string? _webError;
     private bool _exiting;
 
     public TrafficStore Store { get; }
@@ -63,6 +66,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         UpdateTrayText();
 
+        // Webserver: Daten bei jeder Änderung neu bereitstellen, beim Start ggf. einschalten
+        DataChanged += () => { if (_web.IsRunning) UpdateWebStore(); };
+        if (Settings.WebServerEnabled) TryStartWeb(Settings.WebServerPort, out _);
+
         foreach (var w in new[] { storeWarning, settingsWarning })
             if (w is not null)
                 MessageBox.Show(w, AppConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -70,6 +77,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _tray.ShowBalloonTip(3000, AppConfig.AppName,
             "Läuft im Infobereich. Linksklick öffnet die Übersicht, Rechtsklick zeigt Status und Beenden.",
             ToolTipIcon.Info);
+
+        if (Settings.WebServerEnabled && !_web.IsRunning)
+            _tray.ShowBalloonTip(5000, AppConfig.AppName,
+                $"Webserver konnte nicht gestartet werden: {_webError}", ToolTipIcon.Warning);
 
         // Erste Prüfung kurz nach dem Start (holt einen versäumten Tagesabruf nach)
         var startTimer = new System.Windows.Forms.Timer { Interval = 2000 };
@@ -206,7 +217,118 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (_exiting) return;
         UpdateTrayText();
+        if (_web.IsRunning) UpdateWebStatus();
         StatusChanged?.Invoke();
+    }
+
+    // -----------------------------------------------------------------------
+    // Webserver
+    // -----------------------------------------------------------------------
+
+    /// <summary>Startet den Webserver (neu). Gibt false zurück und setzt _webError, wenn das nicht klappt.</summary>
+    private bool TryStartWeb(int port, out string? error)
+    {
+        _web.Stop();
+        try
+        {
+            UpdateWebStore();
+            UpdateWebStatus();
+            _web.Start(port);
+            _webError = null;
+            error = null;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _webError = WebServer.DescribeStartError(ex, port);
+            error = _webError;
+            return false;
+        }
+    }
+
+    private void UpdateWebStore() => _web.SetStoreJson(JsonSerializer.SerializeToUtf8Bytes(Store));
+
+    private void UpdateWebStatus()
+    {
+        var status = new
+        {
+            Owner = AppConfig.Owner,
+            Status.IsFetching,
+            Status.Progress,
+            LastSuccess = LastSuccessText(),
+            NextFetch = NextFetchText(),
+            RateLimit = RateLimitText(),
+            ErrorCount = Status.RepoErrors.Count + (Status.LastError is null ? 0 : 1),
+            Settings.FetchHour
+        };
+        _web.SetStatusJson(JsonSerializer.SerializeToUtf8Bytes(status));
+    }
+
+    private string WebServerText()
+    {
+        if (_web.IsRunning)
+        {
+            var ips = WebServer.GetLocalIPv4Addresses();
+            string addr = $"http://{Environment.MachineName}:{_web.Port}/";
+            return ips.Count == 0 ? $"läuft – {addr}" : $"läuft – {addr} ({string.Join(", ", ips)})";
+        }
+        if (Settings.WebServerEnabled && _webError is not null) return "Fehler – " + _webError;
+        return "aus";
+    }
+
+    private void ToggleWebServer()
+    {
+        if (_exiting) return;
+        if (Settings.WebServerEnabled)
+        {
+            _web.Stop();
+            _webError = null;
+            Settings.WebServerEnabled = false;
+            Storage.SaveSettings(Settings);
+        }
+        else if (TryStartWeb(Settings.WebServerPort, out string? error))
+        {
+            Settings.WebServerEnabled = true;
+            Storage.SaveSettings(Settings);
+        }
+        else
+        {
+            MessageBox.Show($"Der Webserver konnte nicht gestartet werden:\n\n{error}", AppConfig.AppName,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        OnStatusChanged();
+    }
+
+    private void ChangeWebPort()
+    {
+        if (_exiting) return;
+        int oldPort = Settings.WebServerPort;
+        int newPort;
+        using (var dlg = new WebPortForm(oldPort))
+        {
+            if (dlg.ShowDialog() != DialogResult.OK) return;
+            newPort = dlg.Port;
+        }
+        if (_exiting) return;
+
+        if (Settings.WebServerEnabled && !(newPort == oldPort && _web.IsRunning))
+        {
+            if (!TryStartWeb(newPort, out string? error))
+            {
+                string restart = newPort == oldPort || TryStartWeb(oldPort, out _)
+                    ? ""
+                    : $"\n\nAuch auf dem bisherigen Port {oldPort} konnte er nicht gestartet werden: {_webError}";
+                MessageBox.Show($"Der Webserver konnte auf Port {newPort} nicht gestartet werden:\n\n{error}\n\n" +
+                                $"Der bisherige Port {oldPort} bleibt eingestellt.{restart}",
+                    AppConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                OnStatusChanged();
+                return;
+            }
+        }
+
+        Settings.WebServerPort = newPort;
+        Storage.SaveSettings(Settings);
+        OnStatusChanged();
     }
 
     private void UpdateTrayText()
@@ -290,6 +412,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _menu.Items.Add(MenuLabel($"Clones: {sums.Clones14:N0} (letzte 14 Tage) · {sums.ClonesAll:N0} (gesamt gespeichert)"));
         _menu.Items.Add(MenuLabel($"Views: {sums.Views14:N0} (letzte 14 Tage) · {sums.ViewsAll:N0} (gesamt gespeichert)"));
         _menu.Items.Add(MenuLabel($"Datenordner: {AppConfig.DataDirectory}"));
+        _menu.Items.Add(MenuLabel($"Webserver: {WebServerText()}"));
 
         var errors = new List<string>();
         if (Status.LastError is not null) errors.Add("Abruf: " + Status.LastError);
@@ -321,6 +444,14 @@ internal sealed class TrayApplicationContext : ApplicationContext
             Enabled = !Status.IsFetching
         };
         _menu.Items.Add(fetch);
+
+        var web = new ToolStripMenuItem("Webserver");
+        web.DropDownItems.Add(new ToolStripMenuItem("Aktiv", null, (_, _) => ToggleWebServer())
+        {
+            Checked = Settings.WebServerEnabled
+        });
+        web.DropDownItems.Add(new ToolStripMenuItem($"Port … ({Settings.WebServerPort})", null, (_, _) => ChangeWebPort()));
+        _menu.Items.Add(web);
 
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("Gespeicherten Token löschen", null, (_, _) => DeleteSavedToken())
@@ -366,6 +497,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _exiting = true;
         _cts.Cancel();
         _timer.Stop();
+        _web.Stop();
         _tray.Visible = false;
         _main.AllowClose = true;
         if (_main.IsHandleCreated) _main.Close();
@@ -377,6 +509,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         if (disposing)
         {
             _timer.Dispose();
+            _web.Dispose();
             _tray.Dispose();
             _menu.Dispose();
             _main.Dispose();

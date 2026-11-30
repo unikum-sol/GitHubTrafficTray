@@ -24,10 +24,22 @@ Ohne Häkchen wird der Token nur im Arbeitsspeicher gehalten und ein bereits ges
 
 ## Bedienung
 - **Linksklick** auf das Tray-Symbol: Übersicht öffnen
-- **Rechtsklick**: detaillierter Status, Fehlerliste, „Jetzt abrufen“, „Gespeicherten Token löschen“, „Beenden“
+- **Rechtsklick**: detaillierter Status, Fehlerliste, „Jetzt abrufen“, „Webserver“, „Gespeicherten Token löschen“, „Beenden“
 - **X** im Fenster: Fenster wird nur ausgeblendet, das Programm läuft im Tray weiter
 - **Täglicher Abruf um:** 01:00 bis 23:00 Uhr wählbar (Standard 08:00 Uhr)
 - **Alles außer den letzten 30 Tagen löschen:** entfernt ältere Tageswerte und Referrer-/Pfad-Stände (mit Rückfrage)
+
+## Webserver (lokales Netzwerk)
+Die Übersicht kann zusätzlich im lokalen Netzwerk im Browser angezeigt werden, z. B. auf dem Smartphone.
+- Einschalten: Rechtsklick auf das Tray-Symbol → **Webserver → Aktiv** (standardmäßig aus, die Einstellung wird gespeichert)
+- Port ändern: **Webserver → Port …** (Standard **44000**)
+- Aufruf: `http://<PC-Name oder IP>:44000/`. Die genaue Adresse steht im Rechtsklick-Menü unter „Webserver: läuft – …“.
+- Beim ersten Einschalten fragt Windows, ob das Programm im Netzwerk erreichbar sein darf. Für das Heimnetz „Private Netzwerke“ zulassen.
+  Die Freigabe gilt für Pfad und Dateinamen der Exe. Bei einer neuen Exe (z. B. anderer Name) fragt Windows erneut.
+- Nur lesend: Abrufen, Löschen und Einstellungen sind über das Web nicht möglich. Es gibt keinen Passwortschutz:
+  Jeder im lokalen Netz, der die Adresse kennt, kann die Daten (auch privater Repos) ansehen.
+- JSON-Schnittstelle: `GET /api/data` liefert `Status` (Abrufstatus) und `Data` (alle gespeicherten Daten, Aufbau wie `traffic-data.json`).
+- Die Seite aktualisiert sich jede Minute selbst.
 
 ## Verhalten
 - Abruf einmal täglich zur eingestellten Stunde. Läuft der PC zu dieser Zeit nicht, wird der Abruf nach dem Start nachgeholt.
@@ -42,5 +54,5 @@ Ohne Häkchen wird der Token nur im Arbeitsspeicher gehalten und ein bereits ges
 ## Datenablage
 `%LOCALAPPDATA%\GitHubTrafficTray\`
 - `traffic-data.json` – alle gesammelten Daten
-- `settings.json` – Abrufzeit, letzter Abruf
+- `settings.json` – Abrufzeit, letzter Abruf, Webserver an/aus und Port
 - `token.bin` – gespeicherter Token (DPAPI-verschlüsselt), nur wenn „Token merken“ gewählt wurde
