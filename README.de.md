@@ -55,7 +55,7 @@ Die Übersicht kann zusätzlich im lokalen Netzwerk im Browser angezeigt werden,
   Jeder im lokalen Netz, der die Adresse kennt, kann die Daten (auch privater Repos) ansehen.
 - JSON-Schnittstelle: `GET /api/data` liefert `Status` (Abrufstatus) und `Data` (alle gespeicherten Daten, Aufbau wie `traffic-data.json`).
   `POST /api/fetch` mit Header `X-GitHubTrafficTray: 1` startet einen Abruf (Antwort 202; 409 wenn schon einer läuft; 429 in der Sperrzeit).
-- Die Seite aktualisiert sich jede Minute selbst.
+- Die Seite aktualisiert sich jede Minute selbst, während eines Abrufs alle 3 Sekunden.
 
 ## Verhalten
 - Abruf einmal täglich zur eingestellten Stunde. Läuft der PC zu dieser Zeit nicht, wird der Abruf nach dem Start nachgeholt.

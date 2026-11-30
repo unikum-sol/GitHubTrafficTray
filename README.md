@@ -55,7 +55,7 @@ The overview can also be shown in a browser on the local network, e.g. on a smar
   anyone on the local network who knows the address can view the data (including private repositories).
 - JSON API: `GET /api/data` returns `Status` (fetch status) and `Data` (all stored data, same structure as `traffic-data.json`).
   `POST /api/fetch` with header `X-GitHubTrafficTray: 1` starts a fetch (response 202; 409 if one is already running; 429 while locked).
-- The page refreshes itself every minute.
+- The page refreshes itself every minute, every 3 seconds while a fetch is running.
 
 ## Behavior
 - Data is fetched once a day at the configured hour. If the PC is not running at that time, the fetch is performed after the program starts.
