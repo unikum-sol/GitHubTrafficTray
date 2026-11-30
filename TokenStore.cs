@@ -4,22 +4,35 @@ using System.Text;
 namespace GitHubTrafficTray;
 
 /// <summary>
-/// Speichert den Token verschlüsselt mit Windows DPAPI (Bereich CurrentUser).
-/// Nur dasselbe Windows-Benutzerkonto auf demselben PC kann die Datei entschlüsseln.
+/// Speichert Tokens verschlüsselt mit Windows DPAPI (Bereich CurrentUser), je GitHub-Konto eine Datei.
+/// Nur dasselbe Windows-Benutzerkonto auf demselben PC kann die Dateien entschlüsseln.
 /// </summary>
 internal static class TokenStore
 {
-    // Programmspezifische Zusatz-Entropie. Sie ist kein Geheimnis, sondern trennt diesen
-    // DPAPI-Blob nur von DPAPI-Daten anderer Programme desselben Benutzers.
+    // Programmspezifische Zusatz-Entropie. Sie ist kein Geheimnis, sondern trennt diese
+    // DPAPI-Blobs nur von DPAPI-Daten anderer Programme desselben Benutzers.
+    // Der Wert bleibt unverändert, damit bereits gespeicherte Tokens lesbar bleiben.
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("GitHubTrafficTray-unikum-sol-token-v1");
 
-    public static bool Exists => File.Exists(AppConfig.TokenFile);
+    /// <summary>Datei vor der Umstellung auf „ein Token je Konto“ (gehörte zu <see cref="AppConfig.DefaultOwner"/>).</summary>
+    private static string LegacyFile => Path.Combine(AppConfig.DataDirectory, "token.bin");
 
-    /// <summary>Liest den gespeicherten Token. Gibt null zurück, wenn keiner vorhanden oder lesbar ist.</summary>
-    public static string? Load(out string? error)
+    /// <summary>Kontonamen sind durch <see cref="AppConfig.IsValidOwner"/> dateinamen-sicher.</summary>
+    public static string FileFor(string owner) =>
+        Path.Combine(AppConfig.DataDirectory, $"token-{owner.ToLowerInvariant()}.bin");
+
+    public static bool Exists(string owner)
+    {
+        MigrateLegacy(owner);
+        return File.Exists(FileFor(owner));
+    }
+
+    /// <summary>Liest den gespeicherten Token des Kontos. Gibt null zurück, wenn keiner vorhanden oder lesbar ist.</summary>
+    public static string? Load(string owner, out string? error)
     {
         error = null;
-        string path = AppConfig.TokenFile;
+        MigrateLegacy(owner);
+        string path = FileFor(owner);
         if (!File.Exists(path)) return null;
         try
         {
@@ -39,9 +52,9 @@ internal static class TokenStore
         }
     }
 
-    public static void Save(string token)
+    public static void Save(string owner, string token)
     {
-        string path = AppConfig.TokenFile;
+        string path = FileFor(owner);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         byte[] blob = ProtectedData.Protect(Encoding.UTF8.GetBytes(token), Entropy, DataProtectionScope.CurrentUser);
         string tmp = path + ".tmp";
@@ -49,9 +62,25 @@ internal static class TokenStore
         File.Move(tmp, path, overwrite: true);
     }
 
-    public static void Delete()
+    public static void Delete(string owner)
     {
-        string path = AppConfig.TokenFile;
+        MigrateLegacy(owner);
+        string path = FileFor(owner);
         if (File.Exists(path)) File.Delete(path);
+    }
+
+    /// <summary>Übernimmt die alte token.bin (V1.2/V1.3) als Token von <see cref="AppConfig.DefaultOwner"/>.</summary>
+    private static void MigrateLegacy(string owner)
+    {
+        if (!string.Equals(owner, AppConfig.DefaultOwner, StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            string target = FileFor(owner);
+            if (File.Exists(LegacyFile) && !File.Exists(target)) File.Move(LegacyFile, target);
+        }
+        catch
+        {
+            // Beim nächsten Zugriff erneut versuchen; bis dahin gilt der Token als nicht gespeichert
+        }
     }
 }

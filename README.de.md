@@ -1,6 +1,6 @@
-# GitHub Traffic Tray (unikum-sol)
+# GitHub Traffic Tray
 
-Tray-Tool für Windows. Es sammelt einmal täglich die Traffic-Daten aller Repos unter `unikum-sol`
+Tray-Tool für Windows. Es sammelt einmal täglich die Traffic-Daten aller Repos eines GitHub-Kontos (Standard: `unikum-sol`, änderbar)
 (Clones, Unique Cloners, Views, Unique Visitors, Top-Referrer, Beliebte Pfade) und speichert sie dauerhaft lokal.
 
 ## Kompilieren
@@ -19,24 +19,29 @@ Tray-Tool für Windows. Es sammelt einmal täglich die Traffic-Daten aller Repos
 
 ## Token anlegen (Fine-grained)
 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
-- **Resource owner:** `unikum-sol`
+- **Resource owner:** das erfasste Konto (Standard `unikum-sol`)
 - **Repository access:** *All repositories*, damit neue Repos automatisch erfasst werden
   (bei *Only select repositories* sieht das Tool nur die ausgewählten Repos)
 - **Repository permissions → Administration:** *Read-only* (Metadata: Read-only wird automatisch gesetzt)
-- Falls `unikum-sol` eine Organisation ist, muss sie Fine-grained Tokens zulassen bzw. den Token genehmigen.
+- Falls das Konto eine Organisation ist, muss sie Fine-grained Tokens zulassen bzw. den Token genehmigen.
 
 Beim ersten Start wird der Token abgefragt. Mit dem Häkchen **„Token merken“** (standardmäßig an) wird er
 mit Windows DPAPI verschlüsselt gespeichert. Nur Ihr Windows-Benutzerkonto auf diesem PC kann ihn entschlüsseln.
 Bei weiteren Starts (z. B. per Autostart) wird der gespeicherte Token geprüft und ohne Rückfrage verwendet.
 Ist er ungültig (401) oder kann er nicht geprüft werden (z. B. kein Netzwerk), erscheint der Token-Dialog mit dem gespeicherten Token vorausgefüllt.
 Ohne Häkchen wird der Token nur im Arbeitsspeicher gehalten und ein bereits gespeicherter Token gelöscht.
+Jedes Konto hat seinen eigenen gespeicherten Token.
 
 ## Bedienung
 - **Linksklick** auf das Tray-Symbol: Übersicht öffnen
-- **Rechtsklick**: detaillierter Status, Fehlerliste, „Jetzt abrufen“, „Webserver“, „Gespeicherten Token löschen“, „Beenden“
+- **Rechtsklick**: detaillierter Status, Fehlerliste, „Jetzt abrufen“, „Webserver“, „Konto ändern …“, „Gespeicherten Token löschen“, „Beenden“
 - **X** im Fenster: Fenster wird nur ausgeblendet, das Programm läuft im Tray weiter
 - **Täglicher Abruf um:** 01:00 bis 23:00 Uhr wählbar (Standard 08:00 Uhr)
 - **Alles außer den letzten 30 Tagen löschen:** entfernt ältere Tageswerte und Referrer-/Pfad-Stände (mit Rückfrage)
+- **Konto ändern …** (Übersicht oben oder Rechtsklick-Menü): anderes GitHub-Konto (Benutzer oder Organisation) erfassen.
+  Ablauf: Name eingeben → Rückfrage → Token des neuen Kontos (ein gespeicherter wird geprüft und ohne Dialog verwendet,
+  sonst erscheint der Token-Dialog). Erst dann werden **alle gespeicherten Traffic-Daten gelöscht** und die Daten des neuen
+  Kontos sofort abgerufen. Bei Abbruch bleibt alles unverändert. Während eines Abrufs ist der Wechsel nicht möglich.
 
 ## Webserver (lokales Netzwerk)
 Die Übersicht kann zusätzlich im lokalen Netzwerk im Browser angezeigt werden, z. B. auf dem Smartphone.
@@ -45,9 +50,11 @@ Die Übersicht kann zusätzlich im lokalen Netzwerk im Browser angezeigt werden,
 - Aufruf: `http://<PC-Name oder IP>:44000/`. Die genaue Adresse steht im Rechtsklick-Menü unter „Webserver: läuft – …“.
 - Beim ersten Einschalten fragt Windows, ob das Programm im Netzwerk erreichbar sein darf. Für das Heimnetz „Private Netzwerke“ zulassen.
   Die Freigabe gilt für Pfad und Dateinamen der Exe. Bei einer neuen Exe (z. B. anderer Name) fragt Windows erneut.
-- Nur lesend: Abrufen, Löschen und Einstellungen sind über das Web nicht möglich. Es gibt keinen Passwortschutz:
+- **Jetzt abrufen** startet einen Abruf. Danach ist der Button 5 Minuten gesperrt (auch nach einem Abruf aus dem Programm).
+- Löschen und Einstellungen sind über das Web nicht möglich. Es gibt keinen Passwortschutz:
   Jeder im lokalen Netz, der die Adresse kennt, kann die Daten (auch privater Repos) ansehen.
 - JSON-Schnittstelle: `GET /api/data` liefert `Status` (Abrufstatus) und `Data` (alle gespeicherten Daten, Aufbau wie `traffic-data.json`).
+  `POST /api/fetch` mit Header `X-GitHubTrafficTray: 1` startet einen Abruf (Antwort 202; 409 wenn schon einer läuft; 429 in der Sperrzeit).
 - Die Seite aktualisiert sich jede Minute selbst.
 
 ## Verhalten
@@ -63,5 +70,6 @@ Die Übersicht kann zusätzlich im lokalen Netzwerk im Browser angezeigt werden,
 ## Datenablage
 `%LOCALAPPDATA%\GitHubTrafficTray\`
 - `traffic-data.json` – alle gesammelten Daten
-- `settings.json` – Abrufzeit, letzter Abruf, Webserver an/aus und Port
-- `token.bin` – gespeicherter Token (DPAPI-verschlüsselt), nur wenn „Token merken“ gewählt wurde
+- `settings.json` – Konto, Abrufzeit, letzter Abruf, Webserver an/aus und Port
+- `token-<konto>.bin` – gespeicherter Token je Konto (DPAPI-verschlüsselt), nur wenn „Token merken“ gewählt wurde.
+  Eine `token.bin` aus V1.2/V1.3 wird automatisch als Token von `unikum-sol` übernommen.

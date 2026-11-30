@@ -5,7 +5,9 @@ namespace GitHubTrafficTray;
 
 internal sealed class TrayApplicationContext : ApplicationContext
 {
-    private readonly GitHubClient _gh;
+    private GitHubClient _gh;
+    private readonly SynchronizationContext _ui;
+    private bool _switchingAccount;
     private readonly NotifyIcon _tray;
     private readonly ContextMenuStrip _menu;
     private readonly System.Windows.Forms.Timer _timer;
@@ -24,17 +26,21 @@ internal sealed class TrayApplicationContext : ApplicationContext
     public event Action? DataChanged;
     public event Action? StatusChanged;
 
-    public TrayApplicationContext(GitHubClient gh, string? userLogin)
+    public bool IsSwitchingAccount => _switchingAccount;
+
+    public TrayApplicationContext(GitHubClient gh, string? userLogin, AppSettings settings, string? settingsWarning)
     {
         _gh = gh;
         Status.UserLogin = userLogin;
         Status.TokenState = userLogin is null ? "nicht geprüft (beim Start nicht erreichbar)" : "gültig";
 
         Store = Storage.LoadStore(out string? storeWarning);
-        Settings = Storage.LoadSettings(out string? settingsWarning);
+        Settings = settings;
 
         _icon = IconFactory.Create();
         _menu = new ContextMenuStrip();
+        // Für Aufträge aus dem Webserver-Thread (Abruf-Button); das Menü hat den UI-Kontext installiert
+        _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         _boldFont = new Font(_menu.Font, FontStyle.Bold);
         _menu.Opening += (_, e) =>
         {
@@ -68,6 +74,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         // Webserver: Daten bei jeder Änderung neu bereitstellen, beim Start ggf. einschalten
         DataChanged += () => { if (_web.IsRunning) UpdateWebStore(); };
+        _web.FetchRequested = RequestWebFetchAsync;
         if (Settings.WebServerEnabled) TryStartWeb(Settings.WebServerPort, out _);
 
         foreach (var w in new[] { storeWarning, settingsWarning })
@@ -101,7 +108,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void CheckSchedule()
     {
-        if (_exiting || Status.IsFetching) return;
+        if (_exiting || Status.IsFetching || _switchingAccount) return;
         var now = DateTime.Now;
         if (Settings.LastScheduledFetchDate == TodayLocalKey()) return;
         if (now.Hour < Settings.FetchHour) return;
@@ -109,13 +116,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _ = RunFetchAsync(scheduled: true);
     }
 
-    public async Task RunFetchAsync(bool scheduled)
+    public async Task RunFetchAsync(bool scheduled, string? kind = null)
     {
-        if (Status.IsFetching || _exiting) return;
+        if (Status.IsFetching || _exiting || _switchingAccount) return;
 
+        var gh = _gh;
+        string owner = Settings.Owner;
         Status.IsFetching = true;
         Status.LastStartLocal = DateTime.Now;
-        Status.LastKind = scheduled ? "geplant" : "manuell";
+        Status.LastKind = kind ?? (scheduled ? "geplant" : "manuell");
         Status.Progress = "Starte …";
         OnStatusChanged();
 
@@ -128,7 +137,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         try
         {
-            var result = await TrafficService.FetchAsync(_gh, progress, _cts.Token);
+            var result = await TrafficService.FetchAsync(gh, owner, progress, _cts.Token);
             var nowUtc = DateTime.UtcNow;
             var newRepos = Store.Merge(result, nowUtc);
             Storage.SaveStore(Store);
@@ -222,6 +231,146 @@ internal sealed class TrayApplicationContext : ApplicationContext
     }
 
     // -----------------------------------------------------------------------
+    // Konto wechseln
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// Fragt das neue Konto ab, bestätigt das Löschen der Daten, besorgt einen gültigen Token
+    /// (gespeichert oder per Dialog) und wechselt erst dann. Bei Abbruch bleibt alles unverändert.
+    /// </summary>
+    public async Task ChangeAccountAsync(IWin32Window? owner)
+    {
+        if (_exiting || _switchingAccount) return;
+        if (Status.IsFetching)
+        {
+            MessageBox.Show(owner, "Während eines Abrufs kann das Konto nicht gewechselt werden.\nBitte warten, bis der Abruf fertig ist.",
+                AppConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+
+        _switchingAccount = true;
+        OnStatusChanged();
+        bool switched = false;
+        try
+        {
+            string oldOwner = Settings.Owner;
+            string newOwner;
+            using (var dlg = new AccountForm(oldOwner))
+            {
+                if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+                newOwner = dlg.AccountName;
+            }
+
+            var answer = MessageBox.Show(owner,
+                $"Alle gespeicherten Traffic-Daten von „{oldOwner}“ ({Store.Repos.Count} Repos) werden endgültig gelöscht.\n\n" +
+                $"Danach werden die Repos von „{newOwner}“ erfasst.\n\nFortfahren?",
+                "Konto ändern", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+            if (answer != DialogResult.Yes) return;
+
+            // Token für das neue Konto: gespeicherten prüfen, sonst Dialog
+            var stored = await StoredToken.TryAsync(newOwner);
+            GitHubClient? client = stored.Client;
+            string? login = stored.Login;
+            if (_exiting)
+            {
+                client?.Dispose();
+                return;
+            }
+            if (client is null)
+            {
+                using var tokenDlg = new TokenForm(newOwner, stored.Token, stored.Error);
+                if (tokenDlg.ShowDialog(owner) != DialogResult.OK || tokenDlg.Client is null) return;
+                client = tokenDlg.Client;
+                login = tokenDlg.UserLogin;
+            }
+            if (_exiting)
+            {
+                client.Dispose();
+                return;
+            }
+
+            ApplyAccount(newOwner, client, login);
+            switched = true;
+        }
+        finally
+        {
+            _switchingAccount = false;
+            OnStatusChanged();
+        }
+
+        // Daten des neuen Kontos gleich holen
+        if (switched) await RunFetchAsync(scheduled: false, kind: "nach Kontowechsel");
+    }
+
+    private void ApplyAccount(string newOwner, GitHubClient client, string? login)
+    {
+        var oldClient = _gh;
+        _gh = client;
+        oldClient.Dispose();
+
+        Store.Repos.Clear();
+        Store.LastCompleteRepoListUtc = null;
+        Storage.SaveStore(Store);
+
+        Settings.Owner = newOwner;
+        Settings.LastScheduledFetchDate = null;
+        Settings.LastSuccessfulFetchUtc = null;
+        Storage.SaveSettings(Settings);
+
+        Status.Progress = null;
+        Status.LastStartLocal = null;
+        Status.LastEndLocal = null;
+        Status.LastSuccess = null;
+        Status.LastKind = null;
+        Status.LastError = null;
+        Status.RepoErrors = new List<string>();
+        Status.NewRepos = new List<string>();
+        Status.NextRetryLocal = null;
+        Status.UserLogin = login;
+        Status.TokenState = login is null ? "nicht geprüft (nicht erreichbar)" : "gültig";
+
+        DataChanged?.Invoke();
+    }
+
+    // -----------------------------------------------------------------------
+    // Abruf über die Weboberfläche
+    // -----------------------------------------------------------------------
+
+    /// <summary>Zeitpunkt (lokal), bis zu dem der Abruf-Button der Weboberfläche gesperrt ist, sonst null.</summary>
+    private DateTime? WebFetchBlockedUntil()
+    {
+        if (Status.LastEndLocal is not DateTime end) return null;
+        var until = end.AddMinutes(AppConfig.WebFetchCooldownMinutes);
+        return until > DateTime.Now ? until : null;
+    }
+
+    /// <summary>Wird vom Webserver-Thread aufgerufen; die Prüfung und der Start laufen auf dem UI-Thread.</summary>
+    private Task<WebServer.FetchResponse> RequestWebFetchAsync()
+    {
+        var tcs = new TaskCompletionSource<WebServer.FetchResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ui.Post(_ =>
+        {
+            try { tcs.TrySetResult(StartWebFetch()); }
+            catch (Exception ex) { tcs.TrySetException(ex); }
+        }, null);
+        return tcs.Task;
+    }
+
+    private WebServer.FetchResponse StartWebFetch()
+    {
+        if (_exiting) return new(503, "Das Programm wird beendet.");
+        if (_switchingAccount) return new(409, "Das Konto wird gerade gewechselt.");
+        if (Status.IsFetching) return new(409, "Es läuft bereits ein Abruf.");
+        if (WebFetchBlockedUntil() is DateTime until)
+        {
+            int seconds = Math.Max(1, (int)Math.Ceiling((until - DateTime.Now).TotalSeconds));
+            return new(429, $"Abruf ist bis {until:HH:mm:ss} gesperrt ({AppConfig.WebFetchCooldownMinutes} Minuten nach dem letzten Abruf).", seconds);
+        }
+        _ = RunFetchAsync(scheduled: false, kind: "manuell (Web)");
+        return new(202, "Abruf gestartet.");
+    }
+
+    // -----------------------------------------------------------------------
     // Webserver
     // -----------------------------------------------------------------------
 
@@ -252,8 +401,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         var status = new
         {
-            Owner = AppConfig.Owner,
+            Owner = Settings.Owner,
             Status.IsFetching,
+            SwitchingAccount = _switchingAccount,
+            FetchBlockedUntilUtc = WebFetchBlockedUntil()?.ToUniversalTime(),
             Status.Progress,
             LastSuccess = LastSuccessText(),
             NextFetch = NextFetchText(),
@@ -338,7 +489,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             : Status.LastSuccess == false
                 ? "Letzter Abruf fehlgeschlagen"
                 : "Letzter Abruf: " + LastSuccessText();
-        string text = $"GitHub Traffic ({AppConfig.Owner})\n{line2}";
+        string text = $"GitHub Traffic ({Settings.Owner})\n{line2}";
         _tray.Text = text.Length > 127 ? text[..127] : text;
     }
 
@@ -380,7 +531,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         var sums = ComputeSums();
 
-        _menu.Items.Add(MenuLabel($"GitHub Traffic – {AppConfig.Owner}", bold: true));
+        _menu.Items.Add(MenuLabel($"GitHub Traffic – {Settings.Owner}", bold: true));
         _menu.Items.Add(new ToolStripSeparator());
 
         _menu.Items.Add(MenuLabel(Status.IsFetching
@@ -453,10 +604,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
         web.DropDownItems.Add(new ToolStripMenuItem($"Port … ({Settings.WebServerPort})", null, (_, _) => ChangeWebPort()));
         _menu.Items.Add(web);
 
+        _menu.Items.Add(new ToolStripMenuItem($"Konto ändern … ({Settings.Owner})", null, async (_, _) => await ChangeAccountAsync(null))
+        {
+            Enabled = !Status.IsFetching && !_switchingAccount
+        });
+
         _menu.Items.Add(new ToolStripSeparator());
         _menu.Items.Add(new ToolStripMenuItem("Gespeicherten Token löschen", null, (_, _) => DeleteSavedToken())
         {
-            Enabled = TokenStore.Exists
+            Enabled = TokenStore.Exists(Settings.Owner)
         });
         _menu.Items.Add(new ToolStripMenuItem("Beenden", null, (_, _) => ExitApp()));
     }
@@ -465,19 +621,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
     {
         if (_exiting) return;
         var answer = MessageBox.Show(
-            "Den gespeicherten Token wirklich löschen?\n\n" +
+            $"Den gespeicherten Token für „{Settings.Owner}“ wirklich löschen?\n\n" +
             "Das Programm läuft mit dem Token im Arbeitsspeicher weiter. Beim nächsten Start wird der Token erneut abgefragt.",
             AppConfig.AppName, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (answer != DialogResult.Yes) return;
         try
         {
-            TokenStore.Delete();
+            TokenStore.Delete(Settings.Owner);
             MessageBox.Show("Der gespeicherte Token wurde gelöscht.", AppConfig.AppName,
                 MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            MessageBox.Show($"Der gespeicherte Token konnte nicht gelöscht werden:\n\n{ex.Message}\n\nDatei: {AppConfig.TokenFile}",
+            MessageBox.Show($"Der gespeicherte Token konnte nicht gelöscht werden:\n\n{ex.Message}\n\nDatei: {TokenStore.FileFor(Settings.Owner)}",
                 AppConfig.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }

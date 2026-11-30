@@ -6,14 +6,26 @@ using System.Text;
 namespace GitHubTrafficTray;
 
 /// <summary>
-/// Kleiner, rein lesender HTTP-Server für das lokale Netzwerk (nur GET/HEAD).
-/// Liefert die Übersicht als Webseite (/) und alle Daten als JSON (/api/data).
+/// Kleiner HTTP-Server für das lokale Netzwerk.
+/// Liefert die Übersicht als Webseite (/) und alle Daten als JSON (/api/data, GET/HEAD).
+/// Einzige Aktion: POST /api/fetch startet einen Abruf (Sperrzeit und Prüfung im Tray-Programm).
 /// Die Daten werden vom UI-Thread als fertige JSON-Bytes übergeben, damit der Server
 /// nie gleichzeitig mit einem Abruf auf die Datenobjekte zugreift.
 /// </summary>
 internal sealed class WebServer : IDisposable
 {
     private const int MaxRequestHeaderBytes = 8192;
+
+    /// <summary>
+    /// Pflicht-Header für POST /api/fetch. Ein eigener Header zwingt Browser bei fremden Webseiten
+    /// zu einer CORS-Vorabanfrage, die dieser Server nicht erlaubt. So kann nur die eigene Seite den Abruf auslösen.
+    /// </summary>
+    public const string FetchHeaderName = "X-GitHubTrafficTray";
+
+    public sealed record FetchResponse(int StatusCode, string Message, int? RetryAfterSeconds = null);
+
+    /// <summary>Wird bei POST /api/fetch aufgerufen. Muss selbst auf den UI-Thread wechseln.</summary>
+    public Func<Task<FetchResponse>>? FetchRequested { get; set; }
     private const int MaxConcurrentClients = 16;
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
 
@@ -173,6 +185,12 @@ internal sealed class WebServer : IDisposable
                 int q = path.IndexOf('?');
                 if (q >= 0) path = path[..q];
 
+                if (path == "/api/fetch")
+                {
+                    await HandleFetchAsync(stream, method, header, ct);
+                    return;
+                }
+
                 bool head = method == "HEAD";
                 if (method != "GET" && !head)
                 {
@@ -205,6 +223,56 @@ internal sealed class WebServer : IDisposable
         {
             _clientSlots.Release();
         }
+    }
+
+    private async Task HandleFetchAsync(NetworkStream stream, string method, string header, CancellationToken ct)
+    {
+        if (method != "POST")
+        {
+            await WriteJsonAsync(stream, 405, "Method Not Allowed", new FetchResponse(405, "Nur POST ist erlaubt."), ct, "Allow: POST\r\n");
+            return;
+        }
+        if (!HasHeader(header, FetchHeaderName))
+        {
+            await WriteJsonAsync(stream, 403, "Forbidden", new FetchResponse(403, "Abruf nur über die Weboberfläche möglich."), ct);
+            return;
+        }
+        var handler = FetchRequested;
+        if (handler is null)
+        {
+            await WriteJsonAsync(stream, 503, "Service Unavailable", new FetchResponse(503, "Abruf ist nicht verfügbar."), ct);
+            return;
+        }
+
+        var result = await handler().WaitAsync(ct);
+        string reason = result.StatusCode switch
+        {
+            202 => "Accepted",
+            409 => "Conflict",
+            429 => "Too Many Requests",
+            503 => "Service Unavailable",
+            _ => "OK"
+        };
+        string extra = result.RetryAfterSeconds is int s ? $"Retry-After: {s}\r\n" : "";
+        await WriteJsonAsync(stream, result.StatusCode, reason, result, ct, extra);
+    }
+
+    /// <summary>Prüft, ob der Anfragekopf einen Header mit diesem Namen enthält (Groß-/Kleinschreibung egal).</summary>
+    private static bool HasHeader(string header, string name)
+    {
+        foreach (string line in header.Split("\r\n").Skip(1))
+        {
+            int colon = line.IndexOf(':');
+            if (colon > 0 && line[..colon].Trim().Equals(name, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    private static Task WriteJsonAsync(NetworkStream stream, int code, string reason, FetchResponse body,
+        CancellationToken ct, string extraHeaders = "")
+    {
+        byte[] json = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(body);
+        return WriteResponseAsync(stream, code, reason, "application/json; charset=utf-8", json, false, ct, extraHeaders);
     }
 
     /// <summary>Liest den Anfragekopf bis zur Leerzeile. Gibt null zurück, wenn er zu groß oder unvollständig ist.</summary>

@@ -1,23 +1,31 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Text.Json.Serialization;
 
 namespace GitHubTrafficTray;
 
 internal static class AppConfig
 {
-    public const string Owner = "unikum-sol";
+    /// <summary>Standardkonto. Das aktuelle Konto steht in <see cref="AppSettings.Owner"/>.</summary>
+    public const string DefaultOwner = "unikum-sol";
     public const string AppName = "GitHub Traffic Tray";
     public const int DefaultFetchHour = 8;
     public const int RetryMinutesAfterError = 30;
     public const int PurgeKeepDays = 30;
     public const int DefaultWebServerPort = 44000;
 
+    /// <summary>Sperrzeit für den Abruf-Button der Weboberfläche nach einem Abruf.</summary>
+    public const int WebFetchCooldownMinutes = 5;
+
+    /// <summary>GitHub-Benutzer-/Organisationsname: Buchstaben, Ziffern, einzelne Bindestriche, max. 39 Zeichen.</summary>
+    public static bool IsValidOwner(string? name) =>
+        name is not null && Regex.IsMatch(name, "^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$");
+
     public static readonly string DataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GitHubTrafficTray");
 
     public static string DataFile => Path.Combine(DataDirectory, "traffic-data.json");
     public static string SettingsFile => Path.Combine(DataDirectory, "settings.json");
-    public static string TokenFile => Path.Combine(DataDirectory, "token.bin");
 
     public static string DateKey(DateTime date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
@@ -243,6 +251,9 @@ public sealed class TrafficStore
 
 public sealed class AppSettings
 {
+    /// <summary>GitHub-Konto (Benutzer oder Organisation), dessen Repos erfasst werden.</summary>
+    public string Owner { get; set; } = AppConfig.DefaultOwner;
+
     public int FetchHour { get; set; } = AppConfig.DefaultFetchHour;
 
     /// <summary>Lokales Datum (yyyy-MM-dd) des letzten geplanten Abrufs.</summary>

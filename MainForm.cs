@@ -25,6 +25,8 @@ internal sealed class MainForm : Form
     private readonly ComboBox _cmbHour;
     private readonly Button _btnFetch;
     private readonly Button _btnPurge;
+    private readonly Button _btnAccount;
+    private readonly Label _lblAccount;
     private readonly LineChart _chClones = new() { Dock = DockStyle.Fill, Margin = new Padding(6) };
     private readonly LineChart _chCloners = new() { Dock = DockStyle.Fill, Margin = new Padding(6) };
     private readonly LineChart _chViews = new() { Dock = DockStyle.Fill, Margin = new Padding(6) };
@@ -43,7 +45,7 @@ internal sealed class MainForm : Form
     {
         _app = app;
 
-        Text = $"GitHub Traffic – {AppConfig.Owner}";
+        Text = $"GitHub Traffic – {app.Settings.Owner}";
         Icon = icon;
         StartPosition = FormStartPosition.CenterScreen;
         Size = new Size(1280, 900);
@@ -68,7 +70,11 @@ internal sealed class MainForm : Form
         _btnFetch = MakeButton("Jetzt abrufen");
         _btnPurge = MakeButton($"Alles außer den letzten {AppConfig.PurgeKeepDays} Tagen löschen");
         _btnPurge.ForeColor = ColorTranslator.FromHtml("#ff7b72");
+        _lblAccount = MakeLabel($"Konto: {app.Settings.Owner}");
+        _btnAccount = MakeButton("Konto ändern …");
 
+        top.Controls.Add(_lblAccount);
+        top.Controls.Add(_btnAccount);
         top.Controls.Add(MakeLabel("Repo:"));
         top.Controls.Add(_cmbRepo);
         top.Controls.Add(MakeLabel("Zeitraum:"));
@@ -153,6 +159,7 @@ internal sealed class MainForm : Form
         };
         _btnFetch.Click += async (_, _) => await FetchNowAsync();
         _btnPurge.Click += (_, _) => PurgeOld();
+        _btnAccount.Click += async (_, _) => await _app.ChangeAccountAsync(this);
 
         _app.DataChanged += () =>
         {
@@ -377,7 +384,10 @@ internal sealed class MainForm : Form
     private void UpdateStatus()
     {
         var s = _app.Status;
-        _btnFetch.Enabled = !s.IsFetching;
+        Text = $"GitHub Traffic – {_app.Settings.Owner}";
+        _lblAccount.Text = $"Konto: {_app.Settings.Owner}";
+        _btnAccount.Enabled = !s.IsFetching && !_app.IsSwitchingAccount;
+        _btnFetch.Enabled = !s.IsFetching && !_app.IsSwitchingAccount;
         _btnFetch.Text = s.IsFetching ? "Abruf läuft …" : "Jetzt abrufen";
 
         string text = s.IsFetching

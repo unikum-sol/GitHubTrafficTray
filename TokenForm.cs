@@ -15,15 +15,17 @@ internal sealed class TokenForm : Form
     private readonly Button _btnOk;
     private readonly Button _btnCancel;
     private readonly Label _lblError;
+    private readonly string _owner;
 
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public GitHubClient? Client { get; private set; }
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public string? UserLogin { get; private set; }
 
-    public TokenForm(string? initialToken = null, string? initialError = null)
+    public TokenForm(string owner, string? initialToken = null, string? initialError = null)
     {
-        Text = $"{AppConfig.AppName} – Token eingeben";
+        _owner = owner;
+        Text = $"{AppConfig.AppName} – Token für {owner}";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -36,7 +38,7 @@ internal sealed class TokenForm : Form
 
         var info = new Label
         {
-            Text = $"Fine-grained Personal Access Token für „{AppConfig.Owner}“ eingeben.\n" +
+            Text = $"Fine-grained Personal Access Token für „{owner}“ eingeben.\n" +
                    "Benötigte Repository-Berechtigung: Administration → Read-only.\n" +
                    "Mit „Token merken“ wird er verschlüsselt (Windows DPAPI) nur für Ihr Windows-Konto\n" +
                    "gespeichert. Ohne Häkchen wird er nur im Arbeitsspeicher gehalten.",
@@ -138,8 +140,8 @@ internal sealed class TokenForm : Form
     {
         try
         {
-            if (_chkRemember.Checked) TokenStore.Save(token);
-            else TokenStore.Delete();
+            if (_chkRemember.Checked) TokenStore.Save(_owner, token);
+            else TokenStore.Delete(_owner);
         }
         catch (Exception ex)
         {
@@ -162,5 +164,33 @@ internal sealed class TokenForm : Form
         _txtToken.Enabled = !busy;
         _chkRemember.Enabled = !busy;
         UseWaitCursor = busy;
+    }
+}
+
+/// <summary>Prüft einen gespeicherten Token ohne Dialog.</summary>
+internal static class StoredToken
+{
+    public sealed record Result(GitHubClient? Client, string? Login, string? Token, string? Error);
+
+    /// <summary>
+    /// Lädt und prüft den gespeicherten Token des Kontos. Client ist nur bei Erfolg gesetzt.
+    /// Token ist gesetzt, wenn einer gespeichert war (zum Vorausfüllen des Dialogs).
+    /// </summary>
+    public static async Task<Result> TryAsync(string owner)
+    {
+        string? token = TokenStore.Load(owner, out string? error);
+        if (token is null) return new Result(null, null, null, error);
+
+        var client = new GitHubClient(token);
+        try
+        {
+            var user = await client.GetAuthenticatedUserAsync(CancellationToken.None);
+            return new Result(client, user.Login, token, null);
+        }
+        catch (Exception ex)
+        {
+            client.Dispose();
+            return new Result(null, null, token, "Gespeicherter Token: " + TrafficService.Describe(ex));
+        }
     }
 }

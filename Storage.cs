@@ -18,6 +18,7 @@ internal static class Storage
         var s = LoadFile<AppSettings>(AppConfig.SettingsFile, out warning) ?? new AppSettings();
         if (s.FetchHour < 1 || s.FetchHour > 23) s.FetchHour = AppConfig.DefaultFetchHour;
         if (s.WebServerPort < 1 || s.WebServerPort > 65535) s.WebServerPort = AppConfig.DefaultWebServerPort;
+        if (!AppConfig.IsValidOwner(s.Owner)) s.Owner = AppConfig.DefaultOwner;
         return s;
     }
 

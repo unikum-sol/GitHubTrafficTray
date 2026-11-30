@@ -1,6 +1,6 @@
 # GitHub Traffic Tray
 
-Windows tray tool. Once a day it collects the traffic data of all repositories under `unikum-sol`
+Windows tray tool. Once a day it collects the traffic data of all repositories of a GitHub account (default: `unikum-sol`, changeable)
 (clones, unique cloners, views, unique visitors, top referrers, popular paths) and stores it permanently on the local machine.
 
 ## Building
@@ -19,24 +19,29 @@ Windows tray tool. Once a day it collects the traffic data of all repositories u
 
 ## Creating the token (fine-grained)
 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
-- **Resource owner:** `unikum-sol`
+- **Resource owner:** the tracked account (default `unikum-sol`)
 - **Repository access:** *All repositories*, so that new repositories are picked up automatically
   (with *Only select repositories* the tool only sees the selected repositories)
 - **Repository permissions → Administration:** *Read-only* (Metadata: Read-only is set automatically)
-- If `unikum-sol` is an organization, it must allow fine-grained tokens or approve the token.
+- If the account is an organization, it must allow fine-grained tokens or approve the token.
 
 The token is requested on the first start. With the **"Token merken"** (remember token) checkbox (checked by default) it is
 stored encrypted with Windows DPAPI. Only your Windows user account on this PC can decrypt it.
 On later starts (e.g. via autostart) the stored token is checked and used without asking.
 If it is invalid (401) or cannot be checked (e.g. no network), the token dialog appears with the stored token pre-filled.
 Without the checkbox the token is only kept in memory and a previously stored token is deleted.
+Each account has its own stored token.
 
 ## Usage
 - **Left-click** the tray icon: open the overview
-- **Right-click**: detailed status, error list, "Jetzt abrufen" (fetch now), "Webserver" (web server), "Gespeicherten Token löschen" (delete stored token), "Beenden" (exit)
+- **Right-click**: detailed status, error list, "Jetzt abrufen" (fetch now), "Webserver" (web server), "Konto ändern …" (change account), "Gespeicherten Token löschen" (delete stored token), "Beenden" (exit)
 - **X** in the window: the window is only hidden, the program keeps running in the tray
 - **"Täglicher Abruf um"** (daily fetch at): selectable from 01:00 to 23:00 (default 08:00)
 - **"Alles außer den letzten 30 Tagen löschen"** (delete everything except the last 30 days): removes older daily values and referrer/path snapshots (asks for confirmation first)
+- **"Konto ändern …"** (change account; top of the overview or right-click menu): track a different GitHub account (user or organization).
+  Steps: enter the name → confirmation → token of the new account (a stored one is checked and used without a dialog,
+  otherwise the token dialog appears). Only then are **all stored traffic data deleted** and the new account's data
+  fetched right away. If you cancel, nothing changes. Not possible while a fetch is running.
 
 ## Web server (local network)
 The overview can also be shown in a browser on the local network, e.g. on a smartphone.
@@ -45,9 +50,11 @@ The overview can also be shown in a browser on the local network, e.g. on a smar
 - Open: `http://<PC name or IP>:44000/`. The exact address is shown in the right-click menu under "Webserver: läuft – …" (running).
 - When it is turned on for the first time, Windows asks whether the program may be reachable on the network. Allow it for "Private networks" on a home network.
   This permission applies to the path and file name of the exe. With a new exe (e.g. a different name) Windows asks again.
-- Read-only: fetching, deleting and settings are not possible via the web. There is no password protection:
+- **"Jetzt abrufen"** (fetch now) starts a fetch. Afterwards the button is locked for 5 minutes (also after a fetch started in the program).
+- Deleting and settings are not possible via the web. There is no password protection:
   anyone on the local network who knows the address can view the data (including private repositories).
 - JSON API: `GET /api/data` returns `Status` (fetch status) and `Data` (all stored data, same structure as `traffic-data.json`).
+  `POST /api/fetch` with header `X-GitHubTrafficTray: 1` starts a fetch (response 202; 409 if one is already running; 429 while locked).
 - The page refreshes itself every minute.
 
 ## Behavior
@@ -63,5 +70,6 @@ The overview can also be shown in a browser on the local network, e.g. on a smar
 ## Data location
 `%LOCALAPPDATA%\GitHubTrafficTray\`
 - `traffic-data.json` – all collected data
-- `settings.json` – fetch hour, last fetch, web server on/off and port
-- `token.bin` – stored token (DPAPI-encrypted), only if "Token merken" was checked
+- `settings.json` – account, fetch hour, last fetch, web server on/off and port
+- `token-<account>.bin` – stored token per account (DPAPI-encrypted), only if "Token merken" was checked.
+  A `token.bin` from V1.2/V1.3 is automatically taken over as the token of `unikum-sol`.

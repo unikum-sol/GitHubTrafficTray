@@ -21,14 +21,13 @@ public sealed class FetchResult
 
 internal static class TrafficService
 {
-    public static async Task<FetchResult> FetchAsync(GitHubClient gh, IProgress<string>? progress, CancellationToken ct)
+    public static async Task<FetchResult> FetchAsync(GitHubClient gh, string owner, IProgress<string>? progress, CancellationToken ct)
     {
         var result = new FetchResult();
-        string owner = AppConfig.Owner;
         string ownerEsc = Uri.EscapeDataString(owner);
 
         // 1) Repo-Liste: Organisations-Endpunkt + Benutzer-Endpunkt (gefiltert), damit es
-        //    sowohl für eine Organisation als auch für ein Benutzerkonto "unikum-sol" funktioniert.
+        //    sowohl für eine Organisation als auch für ein Benutzerkonto funktioniert.
         progress?.Report("Lade Repo-Liste …");
         var repos = new Dictionary<string, GhRepo>(StringComparer.OrdinalIgnoreCase);
         var listErrors = new List<string>();

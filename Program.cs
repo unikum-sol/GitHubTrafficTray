@@ -21,36 +21,24 @@ internal static class Program
             MessageBox.Show("Unerwarteter Fehler:\n\n" + e.Exception, AppConfig.AppName,
                 MessageBoxButtons.OK, MessageBoxIcon.Error);
 
-        GitHubClient? client = null;
-        string? login = null;
+        // Einstellungen zuerst, weil der Token zum eingestellten Konto gehört
+        var settings = Storage.LoadSettings(out string? settingsWarning);
+        string owner = settings.Owner;
 
         // Gespeicherten Token prüfen. Nur wenn das klappt, wird ohne Dialog gestartet.
-        string? savedToken = TokenStore.Load(out string? startMessage);
-        if (savedToken is not null)
-        {
-            var saved = new GitHubClient(savedToken);
-            try
-            {
-                var user = Task.Run(() => saved.GetAuthenticatedUserAsync(CancellationToken.None)).GetAwaiter().GetResult();
-                client = saved;
-                login = user.Login;
-            }
-            catch (Exception ex)
-            {
-                saved.Dispose();
-                startMessage = "Gespeicherter Token: " + TrafficService.Describe(ex);
-            }
-        }
+        var stored = Task.Run(() => StoredToken.TryAsync(owner)).GetAwaiter().GetResult();
+        GitHubClient? client = stored.Client;
+        string? login = stored.Login;
 
         if (client is null)
         {
-            using var dlg = new TokenForm(savedToken, startMessage);
+            using var dlg = new TokenForm(owner, stored.Token, stored.Error);
             if (dlg.ShowDialog() != DialogResult.OK || dlg.Client is null) return;
             client = dlg.Client;
             login = dlg.UserLogin;
         }
 
-        using var context = new TrayApplicationContext(client, login);
+        using var context = new TrayApplicationContext(client, login, settings, settingsWarning);
         Application.Run(context);
     }
 }

@@ -29,6 +29,11 @@ internal static class WebPage
   label { color: var(--text); display: flex; align-items: center; gap: 6px; }
   select { background: var(--button); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
     padding: 5px 8px; font: inherit; max-width: 80vw; }
+  button { background: var(--button); color: var(--text); border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 12px; font: inherit; cursor: pointer; }
+  button:disabled { color: var(--muted); cursor: default; }
+  #fetchMsg { color: var(--muted); font-size: 12px; }
+  #fetchMsg.error { color: var(--danger); }
   main { padding: 12px 16px 16px; }
   .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .chart { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px 4px; min-width: 0; }
@@ -63,6 +68,8 @@ internal static class WebPage
       <option value="all">Gesamter Zeitraum</option>
     </select>
   </label>
+  <button id="fetchBtn" type="button" disabled>Jetzt abrufen</button>
+  <span id="fetchMsg"></span>
 </header>
 <main>
   <section class="charts">
@@ -364,7 +371,9 @@ function fillTable(table, columns, rows) {
 function showStatus() {
   const s = data.Status || {};
   const f = el("status");
-  let text = s.IsFetching
+  let text = s.SwitchingAccount
+    ? "Konto wird gewechselt …"
+    : s.IsFetching
     ? `Abruf läuft: ${s.Progress || ""}`
     : `Repos: ${repoList().length}   ·   Letzter erfolgreicher Abruf: ${s.LastSuccess}   ·   ` +
       `Nächster Abruf: ${s.NextFetch}   ·   Rate-Limit: ${s.RateLimit}`;
@@ -386,19 +395,67 @@ async function load() {
     fillRepoSelect();
     render();
     showStatus();
+    updateFetchButton();
   } catch (e) {
+    data = null;
+    updateFetchButton();
     const f = el("status");
     f.textContent = `Keine Verbindung zu GitHub Traffic Tray (${e.message}). Neuer Versuch in 60 Sekunden.`;
     f.className = "error";
   }
+  scheduleLoad();
+}
+
+// Während eines Abrufs alle 3 Sekunden aktualisieren, sonst jede Minute
+let loadTimer = null;
+function scheduleLoad() {
+  clearTimeout(loadTimer);
+  const s = data && data.Status ? data.Status : {};
+  loadTimer = setTimeout(load, s.IsFetching || s.SwitchingAccount ? 3000 : 60000);
+}
+
+function updateFetchButton() {
+  const btn = el("fetchBtn");
+  const s = data && data.Status ? data.Status : null;
+  if (!s) { btn.disabled = true; btn.textContent = "Jetzt abrufen"; return; }
+  // Erfolgsmeldung nach Ende des Abrufs ausblenden (Fehlermeldungen bleiben stehen)
+  const msg = el("fetchMsg");
+  if (!s.IsFetching && msg.className === "" && msg.textContent === "Abruf gestartet.") msg.textContent = "";
+  const until = s.FetchBlockedUntilUtc ? Date.parse(s.FetchBlockedUntilUtc) : 0;
+  if (s.IsFetching) { btn.disabled = true; btn.textContent = "Abruf läuft …"; }
+  else if (s.SwitchingAccount) { btn.disabled = true; btn.textContent = "Konto wird gewechselt …"; }
+  else if (until > Date.now()) {
+    btn.disabled = true;
+    btn.textContent = `Gesperrt bis ${new Date(until).toLocaleTimeString("de-DE")}`;
+  }
+  else { btn.disabled = false; btn.textContent = "Jetzt abrufen"; }
+}
+
+async function startFetch() {
+  const btn = el("fetchBtn"), msg = el("fetchMsg");
+  btn.disabled = true;
+  msg.className = "";
+  msg.textContent = "Starte Abruf …";
+  try {
+    const resp = await fetch("api/fetch", { method: "POST", cache: "no-store", headers: { "X-GitHubTrafficTray": "1" } });
+    let text = `HTTP ${resp.status}`;
+    try { const j = await resp.json(); if (j && j.Message) text = j.Message; } catch (_) { }
+    msg.textContent = text;
+    msg.className = resp.status === 202 ? "" : "error";
+  } catch (e) {
+    msg.textContent = `Keine Verbindung zu GitHub Traffic Tray (${e.message}).`;
+    msg.className = "error";
+  }
+  await load();
 }
 
 el("repo").addEventListener("change", render);
 el("range").addEventListener("change", render);
+el("fetchBtn").addEventListener("click", startFetch);
+setInterval(updateFetchButton, 1000);
 let resizeTimer = null;
 window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawCharts, 150); });
 load();
-setInterval(load, 60000);
 </script>
 </body>
 </html>
