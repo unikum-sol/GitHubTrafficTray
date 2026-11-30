@@ -11,9 +11,10 @@ Windows tray tool. Once a day it collects the traffic data of all repositories u
 ## Creating a release (GitHub Actions)
 1. Increase `<Version>` in `GitHubTrafficTray.csproj` (e.g. `1.4`) and push to `main`
 2. GitHub → **Actions** → **Release** → **Run workflow** (branch `main`)
-   - optional: description (one line) and "Nur als Entwurf anlegen" (create as draft only)
+   - optional: description and "Nur als Entwurf anlegen" (create as draft only)
 3. The workflow builds on Windows and creates the release: title `GitHub Traffic Tray V<Version>`,
-   tag `GitHubTrafficTrayV<Version>`, file `GitHubTrafficTrayV<Version>.exe` (the SHA-256 is in the description).
+   tag `GitHubTrafficTrayV<Version>`, file always `GitHubTrafficTray.exe` (without version, so it is easy to replace;
+   the SHA-256 is in the description).
    If the tag already exists, it stops.
 
 ## Creating the token (fine-grained)
