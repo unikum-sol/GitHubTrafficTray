@@ -8,6 +8,14 @@ Windows tray tool. Once a day it collects the traffic data of all repositories u
 2. Double-click `build.bat`
 3. Output: `publish\GitHubTrafficTray.exe` (single file; the .NET 10 Desktop Runtime is required to run it)
 
+## Creating a release (GitHub Actions)
+1. Increase `<Version>` in `GitHubTrafficTray.csproj` (e.g. `1.4`) and push to `main`
+2. GitHub → **Actions** → **Release** → **Run workflow** (branch `main`)
+   - optional: description (one line) and "Nur als Entwurf anlegen" (create as draft only)
+3. The workflow builds on Windows and creates the release: title `GitHub Traffic Tray V<Version>`,
+   tag `GitHubTrafficTrayV<Version>`, file `GitHubTrafficTrayV<Version>.exe` (the SHA-256 is in the description).
+   If the tag already exists, it stops.
+
 ## Creating the token (fine-grained)
 GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token
 - **Resource owner:** `unikum-sol`
