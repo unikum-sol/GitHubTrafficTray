@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>GitHubTrafficTray</AssemblyName>
     <RootNamespace>GitHubTrafficTray</RootNamespace>
-    <Version>1.2</Version>
+    <Version>1.3</Version>
 
     <!-- Eine einzelne .exe, nutzt die installierte .NET-10-Desktop-Runtime -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
