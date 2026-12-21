@@ -62,7 +62,9 @@ The overview can also be shown in a browser on the local network, e.g. on a smar
 - If the scheduled fetch fails, it is retried after 30 minutes.
 - GitHub always returns the last 14 days. Daily values are stored per date (UTC) and updated on every fetch.
   Older days are kept permanently. If fetching fails for a few days (fewer than 14), no data is lost.
-- GitHub only provides top referrers and popular paths as a 14-day total. The tool stores one snapshot per fetch day and shows the most recent one.
+- GitHub only provides top referrers and popular paths as a 14-day total (top 10). The tool stores one snapshot per fetch day.
+  It shows every referrer or path that appears in a snapshot within the selected time range. Views/unique are the
+  14-day values from the most recent snapshot in which the entry appeared.
 - New repositories are added automatically on the next fetch. Deleted or renamed repositories keep their data and are marked as "nicht mehr gefunden" (no longer found).
 - Unique values: for a single repository with "Letzte 14 Tage" (last 14 days), the heading shows the actual 14-day value from GitHub.
   In all other cases it is the sum of the daily unique values, i.e. not a count of distinct people.

@@ -62,7 +62,9 @@ Die Übersicht kann zusätzlich im lokalen Netzwerk im Browser angezeigt werden,
 - Schlägt der geplante Abruf fehl, folgt nach 30 Minuten ein neuer Versuch.
 - GitHub liefert immer die letzten 14 Tage. Tageswerte werden pro Datum (UTC) gespeichert und bei jedem Abruf aktualisiert.
   Ältere Tage bleiben dauerhaft erhalten. Wenn der Abruf einige Tage ausfällt (weniger als 14), gehen keine Daten verloren.
-- Top-Referrer und Beliebte Pfade liefert GitHub nur als 14-Tage-Summe. Das Tool speichert pro Abruftag einen Stand und zeigt den neuesten an.
+- Top-Referrer und Beliebte Pfade liefert GitHub nur als 14-Tage-Summe (Top 10). Das Tool speichert pro Abruftag einen Stand.
+  Angezeigt werden alle Referrer bzw. Pfade, die im gewählten Zeitraum in einem Stand vorkommen. Views/Unique sind jeweils
+  der 14-Tage-Wert aus dem neuesten Stand, in dem der Eintrag vorkam.
 - Neue Repos werden beim nächsten Abruf automatisch aufgenommen. Gelöschte oder umbenannte Repos behalten ihre Daten und werden als „nicht mehr gefunden“ markiert.
 - Unique-Werte: Bei einem einzelnen Repo und „Letzte 14 Tage“ zeigt die Überschrift den echten 14-Tage-Wert von GitHub.
   In allen anderen Fällen ist es die Summe der täglichen Unique-Werte, also keine eindeutige Personenanzahl.

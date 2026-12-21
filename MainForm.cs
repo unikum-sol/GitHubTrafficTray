@@ -306,8 +306,11 @@ internal sealed class MainForm : Form
             UniqueSubtitle(useGitHubUniques ? single!.LastViews14 : null, visitors, "Unique visitors"),
             "Visitors", visitors);
 
-        FillReferrers(repos);
-        FillPaths(repos);
+        // Referrer/Pfade: alle Einträge aus den gespeicherten Ständen im Zeitraum
+        string? fromKey = days is null ? null : AppConfig.DateKey(from);
+        string toKey = AppConfig.DateKey(to);
+        FillReferrers(repos, fromKey, toKey, rangeText);
+        FillPaths(repos, fromKey, toKey, rangeText);
     }
 
     private static string UniqueSubtitle(Totals14? gitHubTotals, List<ChartPoint> series, string label)
@@ -335,50 +338,66 @@ internal sealed class MainForm : Form
         return list;
     }
 
-    private void FillReferrers(List<RepoRecord> repos)
+    /// <summary>Stand (Abrufdatum yyyy-MM-dd) liegt im Zeitraum; fromKey null = ohne Untergrenze.</summary>
+    private static bool InRange(string key, string? fromKey, string toKey) =>
+        (fromKey is null || string.CompareOrdinal(key, fromKey) >= 0) && string.CompareOrdinal(key, toKey) <= 0;
+
+    /// <summary>
+    /// Zeigt jeden Referrer, der im Zeitraum in einem gespeicherten Stand vorkommt.
+    /// Views/Unique: Werte aus dem neuesten Stand, in dem der Referrer vorkam (GitHub: 14-Tage-Wert).
+    /// </summary>
+    private void FillReferrers(List<RepoRecord> repos, string? fromKey, string toKey, string rangeText)
     {
-        var agg = new Dictionary<string, (int Count, int Uniques)>(StringComparer.OrdinalIgnoreCase);
-        string? stand = null;
+        var agg = new Dictionary<string, (string Name, int Count, int Uniques)>(StringComparer.OrdinalIgnoreCase);
         foreach (var rec in repos)
         {
-            if (rec.ReferrerSnapshots.Count == 0) continue;
-            var last = rec.ReferrerSnapshots.Last();
-            if (stand is null || string.CompareOrdinal(last.Key, stand) > 0) stand = last.Key;
-            foreach (var e in last.Value)
+            // SortedDictionary: aufsteigend nach Datum, spätere Stände überschreiben frühere
+            var latest = new Dictionary<string, ReferrerEntry>(StringComparer.OrdinalIgnoreCase);
+            foreach (var snap in rec.ReferrerSnapshots)
             {
-                var cur = agg.GetValueOrDefault(e.Referrer);
-                agg[e.Referrer] = (cur.Count + e.Count, cur.Uniques + e.Uniques);
+                if (snap.Value is null || !InRange(snap.Key, fromKey, toKey)) continue;
+                foreach (var e in snap.Value)
+                    if (e?.Referrer is not null) latest[e.Referrer] = e;
+            }
+            foreach (var e in latest.Values)
+            {
+                var cur = agg.TryGetValue(e.Referrer, out var c) ? c : (Name: e.Referrer, Count: 0, Uniques: 0);
+                agg[e.Referrer] = (cur.Name, cur.Count + e.Count, cur.Uniques + e.Uniques);
             }
         }
 
         _gridRef.Rows.Clear();
-        foreach (var kv in agg.OrderByDescending(k => k.Value.Count).ThenByDescending(k => k.Value.Uniques))
-            _gridRef.Rows.Add(kv.Key, kv.Value.Count, kv.Value.Uniques);
+        foreach (var v in agg.Values.OrderByDescending(v => v.Count).ThenByDescending(v => v.Uniques))
+            _gridRef.Rows.Add(v.Name, v.Count, v.Uniques);
 
-        _grpRef.Text = stand is null
-            ? "Top-Referrer – noch keine Daten"
-            : $"Top-Referrer – Stand {AppConfig.ParseDateKey(stand):dd.MM.yyyy} (GitHub: letzte 14 Tage)";
+        _grpRef.Text = agg.Count == 0
+            ? $"Top-Referrer – {rangeText}: keine Daten"
+            : $"Top-Referrer – {rangeText}: {agg.Count} (Werte: jeweils letzter 14-Tage-Stand von GitHub)";
     }
 
-    private void FillPaths(List<RepoRecord> repos)
+    /// <summary>Wie <see cref="FillReferrers"/>, für die beliebten Pfade.</summary>
+    private void FillPaths(List<RepoRecord> repos, string? fromKey, string toKey, string rangeText)
     {
         var rows = new List<PathEntry>();
-        string? stand = null;
         foreach (var rec in repos)
         {
-            if (rec.PathSnapshots.Count == 0) continue;
-            var last = rec.PathSnapshots.Last();
-            if (stand is null || string.CompareOrdinal(last.Key, stand) > 0) stand = last.Key;
-            rows.AddRange(last.Value);
+            var latest = new Dictionary<string, PathEntry>(StringComparer.Ordinal);
+            foreach (var snap in rec.PathSnapshots)
+            {
+                if (snap.Value is null || !InRange(snap.Key, fromKey, toKey)) continue;
+                foreach (var p in snap.Value)
+                    if (p?.Path is not null) latest[p.Path] = p;
+            }
+            rows.AddRange(latest.Values);
         }
 
         _gridPaths.Rows.Clear();
         foreach (var p in rows.OrderByDescending(p => p.Count).ThenByDescending(p => p.Uniques))
             _gridPaths.Rows.Add(p.Path, p.Title, p.Count, p.Uniques);
 
-        _grpPaths.Text = stand is null
-            ? "Beliebte Pfade – noch keine Daten"
-            : $"Beliebte Pfade – Stand {AppConfig.ParseDateKey(stand):dd.MM.yyyy} (GitHub: letzte 14 Tage)";
+        _grpPaths.Text = rows.Count == 0
+            ? $"Beliebte Pfade – {rangeText}: keine Daten"
+            : $"Beliebte Pfade – {rangeText}: {rows.Count} (Werte: jeweils letzter 14-Tage-Stand von GitHub)";
     }
 
     private void UpdateStatus()

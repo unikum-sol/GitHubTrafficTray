@@ -4,7 +4,7 @@ namespace GitHubTrafficTray;
 
 /// <summary>
 /// Weboberfläche des Webservers (eine Seite, ohne externe Abhängigkeiten).
-/// Rechnet wie <see cref="MainForm"/>: Zeiträume in UTC-Tagen, Referrer/Pfade vom neuesten Stand.
+/// Rechnet wie <see cref="MainForm"/>: Zeiträume in UTC-Tagen, Referrer/Pfade: alle Einträge aus den Ständen im Zeitraum.
 /// </summary>
 internal static class WebPage
 {
@@ -97,7 +97,6 @@ const el = id => document.getElementById(id);
 
 function keyToDate(key) { const [y, m, d] = key.split("-").map(Number); return Date.UTC(y, m - 1, d); }
 function dateToKey(ms) { return new Date(ms).toISOString().slice(0, 10); }
-function keyToGerman(key) { const [y, m, d] = key.split("-"); return `${d}.${m}.${y}`; }
 function localDate(iso) {
   const d = new Date(iso);
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
@@ -190,8 +189,11 @@ function render() {
       uniqueSub(useGitHub ? single.LastViews14 : null, visitors, "Unique visitors"), "Visitors", visitors]
   ];
   drawCharts();
-  fillReferrers(repos);
-  fillPaths(repos);
+  // Referrer/Pfade: alle Einträge aus den gespeicherten Ständen im Zeitraum
+  const fromKey = days === null ? null : dateToKey(from);
+  const toKey = dateToKey(to);
+  fillReferrers(repos, fromKey, toKey, rangeText);
+  fillPaths(repos, fromKey, toKey, rangeText);
 }
 
 function drawCharts() {
@@ -287,23 +289,20 @@ function drawChart(box, title, sub, yLabel, points) {
   }
 }
 
-function lastSnapshot(dict) {
-  const keys = Object.keys(dict || {});
-  if (keys.length === 0) return null;
-  keys.sort();
-  const key = keys[keys.length - 1];
-  return [key, dict[key] || []];
+// Stände im Zeitraum, aufsteigend nach Datum; fromKey null = ohne Untergrenze
+function snapshotsInRange(dict, fromKey, toKey) {
+  return Object.keys(dict || {}).filter(k => (fromKey === null || k >= fromKey) && k <= toKey)
+    .sort().map(k => dict[k] || []);
 }
 
-function fillReferrers(repos) {
+// Jeder Referrer aus einem Stand im Zeitraum; Werte aus dem neuesten Stand, in dem er vorkam
+function fillReferrers(repos, fromKey, toKey, rangeText) {
   const agg = new Map();
-  let stand = null;
   for (const r of repos) {
-    const last = lastSnapshot(r.ReferrerSnapshots);
-    if (!last) continue;
-    if (stand === null || last[0] > stand) stand = last[0];
-    for (const e of last[1]) {
-      const k = e.Referrer.toLowerCase();
+    const latest = new Map();
+    for (const list of snapshotsInRange(r.ReferrerSnapshots, fromKey, toKey))
+      for (const e of list) if (e && typeof e.Referrer === "string") latest.set(e.Referrer.toLowerCase(), e);
+    for (const [k, e] of latest) {
       const cur = agg.get(k) || { name: e.Referrer, count: 0, uniques: 0 };
       cur.count += e.Count; cur.uniques += e.Uniques;
       agg.set(k, cur);
@@ -311,24 +310,23 @@ function fillReferrers(repos) {
   }
   const rows = [...agg.values()].sort((a, b) => b.count - a.count || b.uniques - a.uniques)
     .map(x => [x.name, x.count, x.uniques]);
-  el("refTitle").textContent = stand === null ? "Top-Referrer – noch keine Daten"
-    : `Top-Referrer – Stand ${keyToGerman(stand)} (GitHub: letzte 14 Tage)`;
+  el("refTitle").textContent = rows.length === 0 ? `Top-Referrer – ${rangeText}: keine Daten`
+    : `Top-Referrer – ${rangeText}: ${rows.length} (Werte: jeweils letzter 14-Tage-Stand von GitHub)`;
   fillTable(el("refTable"), [["Referrer", false], ["Views", true], ["Unique", true]], rows);
 }
 
-function fillPaths(repos) {
+function fillPaths(repos, fromKey, toKey, rangeText) {
   const list = [];
-  let stand = null;
   for (const r of repos) {
-    const last = lastSnapshot(r.PathSnapshots);
-    if (!last) continue;
-    if (stand === null || last[0] > stand) stand = last[0];
-    list.push(...last[1]);
+    const latest = new Map();
+    for (const snap of snapshotsInRange(r.PathSnapshots, fromKey, toKey))
+      for (const p of snap) if (p && typeof p.Path === "string") latest.set(p.Path, p);
+    list.push(...latest.values());
   }
   const rows = list.sort((a, b) => b.Count - a.Count || b.Uniques - a.Uniques)
     .map(p => [p.Path, p.Title, p.Count, p.Uniques]);
-  el("pathTitle").textContent = stand === null ? "Beliebte Pfade – noch keine Daten"
-    : `Beliebte Pfade – Stand ${keyToGerman(stand)} (GitHub: letzte 14 Tage)`;
+  el("pathTitle").textContent = rows.length === 0 ? `Beliebte Pfade – ${rangeText}: keine Daten`
+    : `Beliebte Pfade – ${rangeText}: ${rows.length} (Werte: jeweils letzter 14-Tage-Stand von GitHub)`;
   fillTable(el("pathTable"), [["Pfad", false], ["Titel", false], ["Views", true], ["Unique", true]], rows);
 }
 
