@@ -249,6 +249,60 @@ public sealed class TrafficStore
     }
 }
 
+/// <summary>
+/// GitHub liefert Referrer und Pfade nur als 14-Tage-Summe je Abruf. Damit nichts doppelt gezählt wird,
+/// werden Stände im Abstand von 14 Tagen gewählt (überlappungsfrei) und addiert.
+/// </summary>
+internal static class SnapshotBlocks
+{
+    public const int BlockDays = 14;
+
+    /// <summary>
+    /// Wählt die zu addierenden Stände (neuester zuerst). days = null: gesamter Zeitraum, sonst
+    /// days / 14 Blöcke (mindestens 1). Block k umfasst die 14 Tage, die k * 14 Tage vor dem neuesten
+    /// Stand enden; fehlt dort ein Stand, wird der nächstältere im selben Block genommen.
+    /// </summary>
+    public static List<(DateTime End, T Value)> Select<T>(SortedDictionary<string, T> snapshots, int? days, DateTime todayUtc)
+        where T : class
+    {
+        var dates = new List<(DateTime Date, T Value)>();
+        foreach (var kv in snapshots)
+        {
+            if (kv.Value is not null &&
+                DateTime.TryParseExact(kv.Key, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) &&
+                d <= todayUtc)
+                dates.Add((d, kv.Value));
+        }
+
+        var result = new List<(DateTime End, T Value)>();
+        if (dates.Count == 0) return result;
+        dates.Sort((a, b) => b.Date.CompareTo(a.Date)); // neuester zuerst
+
+        DateTime newest = dates[0].Date, oldest = dates[^1].Date;
+        int blocks = days is int n ? Math.Max(1, n / BlockDays) : int.MaxValue;
+        DateTime? lastUsed = null;
+
+        for (int k = 0; k < blocks; k++)
+        {
+            DateTime slotEnd = newest.AddDays(-BlockDays * k);
+            if (slotEnd < oldest) break;
+            DateTime slotStart = slotEnd.AddDays(-(BlockDays - 1));
+
+            // Kein Überlappen mit dem zuletzt gewählten Stand
+            DateTime limit = slotEnd;
+            if (lastUsed is DateTime lu && lu.AddDays(-BlockDays) < limit) limit = lu.AddDays(-BlockDays);
+
+            foreach (var x in dates)
+            {
+                if (x.Date > limit) continue;
+                if (x.Date >= slotStart) { result.Add(x); lastUsed = x.Date; }
+                break;
+            }
+        }
+        return result;
+    }
+}
+
 public sealed class AppSettings
 {
     /// <summary>GitHub-Konto (Benutzer oder Organisation), dessen Repos erfasst werden.</summary>

@@ -306,11 +306,9 @@ internal sealed class MainForm : Form
             UniqueSubtitle(useGitHubUniques ? single!.LastViews14 : null, visitors, "Unique visitors"),
             "Visitors", visitors);
 
-        // Referrer/Pfade: alle Einträge aus den gespeicherten Ständen im Zeitraum
-        string? fromKey = days is null ? null : AppConfig.DateKey(from);
-        string toKey = AppConfig.DateKey(to);
-        FillReferrers(repos, fromKey, toKey, rangeText);
-        FillPaths(repos, fromKey, toKey, rangeText);
+        // Referrer/Pfade: 14-Tage-Stände von GitHub überlappungsfrei addiert
+        FillReferrers(repos, days, to, rangeText);
+        FillPaths(repos, days, to, rangeText);
     }
 
     private static string UniqueSubtitle(Totals14? gitHubTotals, List<ChartPoint> series, string label)
@@ -338,31 +336,29 @@ internal sealed class MainForm : Form
         return list;
     }
 
-    /// <summary>Stand (Abrufdatum yyyy-MM-dd) liegt im Zeitraum; fromKey null = ohne Untergrenze.</summary>
-    private static bool InRange(string key, string? fromKey, string toKey) =>
-        (fromKey is null || string.CompareOrdinal(key, fromKey) >= 0) && string.CompareOrdinal(key, toKey) <= 0;
+    /// <summary>Gezählter Zeitraum für die Überschrift, z. B. „gezählt 25.11.2026 – 22.12.2026“.</summary>
+    private static string CoveredText(DateTime? first, DateTime? last) =>
+        first is DateTime f && last is DateTime l
+            ? $"gezählt {f.AddDays(-(SnapshotBlocks.BlockDays - 1)):dd.MM.yyyy} – {l:dd.MM.yyyy}"
+            : "";
 
-    /// <summary>
-    /// Zeigt jeden Referrer, der im Zeitraum in einem gespeicherten Stand vorkommt.
-    /// Views/Unique: Werte aus dem neuesten Stand, in dem der Referrer vorkam (GitHub: 14-Tage-Wert).
-    /// </summary>
-    private void FillReferrers(List<RepoRecord> repos, string? fromKey, string toKey, string rangeText)
+    /// <summary>Sammelt alle Referrer und addiert ihre Zahlen aus den gewählten 14-Tage-Ständen.</summary>
+    private void FillReferrers(List<RepoRecord> repos, int? days, DateTime todayUtc, string rangeText)
     {
         var agg = new Dictionary<string, (string Name, int Count, int Uniques)>(StringComparer.OrdinalIgnoreCase);
+        DateTime? first = null, last = null;
         foreach (var rec in repos)
         {
-            // SortedDictionary: aufsteigend nach Datum, spätere Stände überschreiben frühere
-            var latest = new Dictionary<string, ReferrerEntry>(StringComparer.OrdinalIgnoreCase);
-            foreach (var snap in rec.ReferrerSnapshots)
+            foreach (var (end, list) in SnapshotBlocks.Select(rec.ReferrerSnapshots, days, todayUtc))
             {
-                if (snap.Value is null || !InRange(snap.Key, fromKey, toKey)) continue;
-                foreach (var e in snap.Value)
-                    if (e?.Referrer is not null) latest[e.Referrer] = e;
-            }
-            foreach (var e in latest.Values)
-            {
-                var cur = agg.TryGetValue(e.Referrer, out var c) ? c : (Name: e.Referrer, Count: 0, Uniques: 0);
-                agg[e.Referrer] = (cur.Name, cur.Count + e.Count, cur.Uniques + e.Uniques);
+                if (first is null || end < first) first = end;
+                if (last is null || end > last) last = end;
+                foreach (var e in list)
+                {
+                    if (e?.Referrer is null) continue;
+                    var cur = agg.TryGetValue(e.Referrer, out var c) ? c : (Name: e.Referrer, Count: 0, Uniques: 0);
+                    agg[e.Referrer] = (cur.Name, cur.Count + e.Count, cur.Uniques + e.Uniques);
+                }
             }
         }
 
@@ -372,23 +368,32 @@ internal sealed class MainForm : Form
 
         _grpRef.Text = agg.Count == 0
             ? $"Top-Referrer – {rangeText}: keine Daten"
-            : $"Top-Referrer – {rangeText}: {agg.Count} (Werte: jeweils letzter 14-Tage-Stand von GitHub)";
+            : $"Top-Referrer – {rangeText} ({CoveredText(first, last)})";
     }
 
     /// <summary>Wie <see cref="FillReferrers"/>, für die beliebten Pfade.</summary>
-    private void FillPaths(List<RepoRecord> repos, string? fromKey, string toKey, string rangeText)
+    private void FillPaths(List<RepoRecord> repos, int? days, DateTime todayUtc, string rangeText)
     {
         var rows = new List<PathEntry>();
+        DateTime? first = null, last = null;
         foreach (var rec in repos)
         {
-            var latest = new Dictionary<string, PathEntry>(StringComparer.Ordinal);
-            foreach (var snap in rec.PathSnapshots)
+            // Pfad -> Summe; Titel aus dem neuesten Stand (Auswahl ist neuester zuerst)
+            var agg = new Dictionary<string, PathEntry>(StringComparer.Ordinal);
+            foreach (var (end, list) in SnapshotBlocks.Select(rec.PathSnapshots, days, todayUtc))
             {
-                if (snap.Value is null || !InRange(snap.Key, fromKey, toKey)) continue;
-                foreach (var p in snap.Value)
-                    if (p?.Path is not null) latest[p.Path] = p;
+                if (first is null || end < first) first = end;
+                if (last is null || end > last) last = end;
+                foreach (var p in list)
+                {
+                    if (p?.Path is null) continue;
+                    if (!agg.TryGetValue(p.Path, out var cur))
+                        agg[p.Path] = cur = new PathEntry { Path = p.Path, Title = p.Title };
+                    cur.Count += p.Count;
+                    cur.Uniques += p.Uniques;
+                }
             }
-            rows.AddRange(latest.Values);
+            rows.AddRange(agg.Values);
         }
 
         _gridPaths.Rows.Clear();
@@ -397,7 +402,7 @@ internal sealed class MainForm : Form
 
         _grpPaths.Text = rows.Count == 0
             ? $"Beliebte Pfade – {rangeText}: keine Daten"
-            : $"Beliebte Pfade – {rangeText}: {rows.Count} (Werte: jeweils letzter 14-Tage-Stand von GitHub)";
+            : $"Beliebte Pfade – {rangeText} ({CoveredText(first, last)})";
     }
 
     private void UpdateStatus()

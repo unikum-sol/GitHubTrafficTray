@@ -4,7 +4,7 @@ namespace GitHubTrafficTray;
 
 /// <summary>
 /// Weboberfläche des Webservers (eine Seite, ohne externe Abhängigkeiten).
-/// Rechnet wie <see cref="MainForm"/>: Zeiträume in UTC-Tagen, Referrer/Pfade: alle Einträge aus den Ständen im Zeitraum.
+/// Rechnet wie <see cref="MainForm"/>: Zeiträume in UTC-Tagen, Referrer/Pfade: 14-Tage-Stände überlappungsfrei addiert.
 /// </summary>
 internal static class WebPage
 {
@@ -189,11 +189,9 @@ function render() {
       uniqueSub(useGitHub ? single.LastViews14 : null, visitors, "Unique visitors"), "Visitors", visitors]
   ];
   drawCharts();
-  // Referrer/Pfade: alle Einträge aus den gespeicherten Ständen im Zeitraum
-  const fromKey = days === null ? null : dateToKey(from);
-  const toKey = dateToKey(to);
-  fillReferrers(repos, fromKey, toKey, rangeText);
-  fillPaths(repos, fromKey, toKey, rangeText);
+  // Referrer/Pfade: 14-Tage-Stände von GitHub überlappungsfrei addiert
+  fillReferrers(repos, days, to, rangeText);
+  fillPaths(repos, days, to, rangeText);
 }
 
 function drawCharts() {
@@ -289,44 +287,85 @@ function drawChart(box, title, sub, yLabel, points) {
   }
 }
 
-// Stände im Zeitraum, aufsteigend nach Datum; fromKey null = ohne Untergrenze
-function snapshotsInRange(dict, fromKey, toKey) {
-  return Object.keys(dict || {}).filter(k => (fromKey === null || k >= fromKey) && k <= toKey)
-    .sort().map(k => dict[k] || []);
+// Wie SnapshotBlocks.Select in Models.cs: Stände im Abstand von 14 Tagen (überlappungsfrei),
+// neuester zuerst; days === null: gesamter Zeitraum, sonst days / 14 Blöcke (mindestens 1).
+const BLOCK = 14;
+function selectBlocks(dict, days, today) {
+  const dates = Object.keys(dict || {})
+    .filter(k => /^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(dict[k]))
+    .map(k => ({ date: keyToDate(k), list: dict[k] }))
+    .filter(x => !isNaN(x.date) && x.date <= today)
+    .sort((a, b) => b.date - a.date);
+  const result = [];
+  if (dates.length === 0) return result;
+  const newest = dates[0].date, oldest = dates[dates.length - 1].date;
+  const blocks = days === null ? Infinity : Math.max(1, Math.floor(days / BLOCK));
+  let lastUsed = null;
+  for (let k = 0; k < blocks; k++) {
+    const slotEnd = newest - BLOCK * k * DAY;
+    if (slotEnd < oldest) break;
+    const slotStart = slotEnd - (BLOCK - 1) * DAY;
+    let limit = slotEnd;
+    if (lastUsed !== null && lastUsed - BLOCK * DAY < limit) limit = lastUsed - BLOCK * DAY;
+    const x = dates.find(d => d.date <= limit);
+    if (x && x.date >= slotStart) { result.push(x); lastUsed = x.date; }
+  }
+  return result;
 }
 
-// Jeder Referrer aus einem Stand im Zeitraum; Werte aus dem neuesten Stand, in dem er vorkam
-function fillReferrers(repos, fromKey, toKey, rangeText) {
+function utcGerman(ms) {
+  const d = new Date(ms);
+  return `${String(d.getUTCDate()).padStart(2, "0")}.${String(d.getUTCMonth() + 1).padStart(2, "0")}.${d.getUTCFullYear()}`;
+}
+function coveredText(first, last) {
+  return `gezählt ${utcGerman(first - (BLOCK - 1) * DAY)} – ${utcGerman(last)}`;
+}
+
+// Sammelt alle Referrer und addiert ihre Zahlen aus den gewählten 14-Tage-Ständen
+function fillReferrers(repos, days, today, rangeText) {
   const agg = new Map();
+  let first = null, last = null;
   for (const r of repos) {
-    const latest = new Map();
-    for (const list of snapshotsInRange(r.ReferrerSnapshots, fromKey, toKey))
-      for (const e of list) if (e && typeof e.Referrer === "string") latest.set(e.Referrer.toLowerCase(), e);
-    for (const [k, e] of latest) {
-      const cur = agg.get(k) || { name: e.Referrer, count: 0, uniques: 0 };
-      cur.count += e.Count; cur.uniques += e.Uniques;
-      agg.set(k, cur);
+    for (const b of selectBlocks(r.ReferrerSnapshots, days, today)) {
+      if (first === null || b.date < first) first = b.date;
+      if (last === null || b.date > last) last = b.date;
+      for (const e of b.list) {
+        if (!e || typeof e.Referrer !== "string") continue;
+        const k = e.Referrer.toLowerCase();
+        const cur = agg.get(k) || { name: e.Referrer, count: 0, uniques: 0 };
+        cur.count += e.Count || 0; cur.uniques += e.Uniques || 0;
+        agg.set(k, cur);
+      }
     }
   }
   const rows = [...agg.values()].sort((a, b) => b.count - a.count || b.uniques - a.uniques)
     .map(x => [x.name, x.count, x.uniques]);
   el("refTitle").textContent = rows.length === 0 ? `Top-Referrer – ${rangeText}: keine Daten`
-    : `Top-Referrer – ${rangeText}: ${rows.length} (Werte: jeweils letzter 14-Tage-Stand von GitHub)`;
+    : `Top-Referrer – ${rangeText} (${coveredText(first, last)})`;
   fillTable(el("refTable"), [["Referrer", false], ["Views", true], ["Unique", true]], rows);
 }
 
-function fillPaths(repos, fromKey, toKey, rangeText) {
+function fillPaths(repos, days, today, rangeText) {
   const list = [];
+  let first = null, last = null;
   for (const r of repos) {
-    const latest = new Map();
-    for (const snap of snapshotsInRange(r.PathSnapshots, fromKey, toKey))
-      for (const p of snap) if (p && typeof p.Path === "string") latest.set(p.Path, p);
-    list.push(...latest.values());
+    const agg = new Map(); // Pfad -> Summe; Titel aus dem neuesten Stand
+    for (const b of selectBlocks(r.PathSnapshots, days, today)) {
+      if (first === null || b.date < first) first = b.date;
+      if (last === null || b.date > last) last = b.date;
+      for (const p of b.list) {
+        if (!p || typeof p.Path !== "string") continue;
+        let cur = agg.get(p.Path);
+        if (!cur) { cur = { Path: p.Path, Title: p.Title, Count: 0, Uniques: 0 }; agg.set(p.Path, cur); }
+        cur.Count += p.Count || 0; cur.Uniques += p.Uniques || 0;
+      }
+    }
+    list.push(...agg.values());
   }
   const rows = list.sort((a, b) => b.Count - a.Count || b.Uniques - a.Uniques)
     .map(p => [p.Path, p.Title, p.Count, p.Uniques]);
   el("pathTitle").textContent = rows.length === 0 ? `Beliebte Pfade – ${rangeText}: keine Daten`
-    : `Beliebte Pfade – ${rangeText}: ${rows.length} (Werte: jeweils letzter 14-Tage-Stand von GitHub)`;
+    : `Beliebte Pfade – ${rangeText} (${coveredText(first, last)})`;
   fillTable(el("pathTable"), [["Pfad", false], ["Titel", false], ["Views", true], ["Unique", true]], rows);
 }
 
